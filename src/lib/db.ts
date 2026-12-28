@@ -9,6 +9,7 @@ import {
   SEED_MACHINES,
   SEED_OFFICE_USER,
   SEED_ROAD_VEHICLES,
+  SEED_TICKETS,
 } from "./seed-data";
 import { hashSecret } from "./auth";
 import {
@@ -23,7 +24,9 @@ import {
   type DashboardStats,
   type Defect,
   type Driver,
+  type DriverTicket,
   type JobCost,
+  type TicketStatus,
   type Machine,
   type MachineCostSummary,
   type PrestartCheck,
@@ -337,6 +340,18 @@ function migrate(db: SqliteDb) {
       category_group TEXT NOT NULL DEFAULT 'Office Custom Checks',
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS driver_tickets (
+      id TEXT PRIMARY KEY,
+      driver_id TEXT NOT NULL,
+      ticket_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      card_number TEXT,
+      expiry_date TEXT,
+      photo_path TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (driver_id) REFERENCES drivers(id) ON DELETE CASCADE
     );
 
     CREATE INDEX IF NOT EXISTS idx_checks_machine ON prestart_checks(machine_id);
@@ -708,6 +723,28 @@ function seedAuthAccounts(db: SqliteDb) {
   }
 }
 
+function seedDriverTickets(db: SqliteDb) {
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO driver_tickets (
+      id, driver_id, ticket_type, title, card_number, expiry_date, photo_path, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+  `);
+  const stamp = nowIso();
+  for (const ticket of SEED_TICKETS) {
+    const driver = db.prepare("SELECT id FROM drivers WHERE id = ?").get(ticket.driver_id);
+    if (!driver) continue;
+    insert.run(
+      ticket.id,
+      ticket.driver_id,
+      ticket.ticket_type,
+      ticket.title,
+      ticket.card_number,
+      ticket.expiry_date,
+      stamp,
+    );
+  }
+}
+
 function initializeDatabase(db: SqliteDb) {
   db.pragma("busy_timeout = 15000");
   db.pragma("foreign_keys = ON");
@@ -718,6 +755,7 @@ function initializeDatabase(db: SqliteDb) {
     seedIfEmpty(db);
     ensureFleetExtensions(db);
     seedAuthAccounts(db);
+    seedDriverTickets(db);
   });
   // BEGIN IMMEDIATE serializes cold-start schema creation and seeding.
   init.immediate();
@@ -1667,4 +1705,78 @@ export function latestSubscription() {
       .prepare("SELECT * FROM subscriptions ORDER BY id DESC LIMIT 1")
       .get() as Record<string, unknown> | undefined) ?? null
   );
+}
+
+export function ticketStatus(expiryDate: string | null | undefined, today = new Date()): TicketStatus {
+  if (!expiryDate) return "VALID";
+  const due = new Date(`${expiryDate}T00:00:00`);
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const days = Math.round((due.getTime() - start.getTime()) / 86400000);
+  if (days < 0) return "EXPIRED";
+  if (days <= 30) return "EXPIRING SOON";
+  return "VALID";
+}
+
+function mapTicket(row: Record<string, unknown>): DriverTicket {
+  const expiry = (row.expiry_date as string | null) ?? null;
+  return {
+    id: String(row.id),
+    driver_id: String(row.driver_id),
+    ticket_type: String(row.ticket_type),
+    title: String(row.title),
+    card_number: (row.card_number as string | null) ?? null,
+    expiry_date: expiry,
+    photo_path: (row.photo_path as string | null) ?? null,
+    created_at: String(row.created_at),
+    status: ticketStatus(expiry),
+  };
+}
+
+export function listDriverTickets(driverId: string): DriverTicket[] {
+  return (
+    getDb()
+      .prepare("SELECT * FROM driver_tickets WHERE driver_id = ? ORDER BY expiry_date, id")
+      .all(driverId) as Record<string, unknown>[]
+  ).map(mapTicket);
+}
+
+export function getDriverTicket(id: string): DriverTicket | null {
+  const row = getDb().prepare("SELECT * FROM driver_tickets WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? mapTicket(row) : null;
+}
+
+export function createDriverTicket(input: {
+  driver_id: string;
+  ticket_type: string;
+  title: string;
+  card_number?: string | null;
+  expiry_date?: string | null;
+  photo_path?: string | null;
+}): DriverTicket {
+  const db = getDb();
+  const id = nextPrefixedId(db, "driver_tickets", "TKT-", 4);
+  db.prepare(
+    `INSERT INTO driver_tickets (
+      id, driver_id, ticket_type, title, card_number, expiry_date, photo_path, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    input.driver_id,
+    input.ticket_type,
+    input.title,
+    input.card_number?.trim() || null,
+    input.expiry_date?.trim() || null,
+    input.photo_path?.trim() || null,
+    nowIso(),
+  );
+  return getDriverTicket(id)!;
+}
+
+export function deleteDriverTicket(driverId: string, ticketId: string): boolean {
+  const result = getDb()
+    .prepare("DELETE FROM driver_tickets WHERE id = ? AND driver_id = ?")
+    .run(ticketId, driverId);
+  return result.changes > 0;
 }

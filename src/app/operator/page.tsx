@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ClassBadge } from "@/components/ClassBadge";
+import { DriverTicketsWallet } from "@/components/DriverTicketsWallet";
 import { api } from "@/lib/api";
 import { meterReading } from "@/lib/format";
 import type { Driver, Machine } from "@/lib/types";
@@ -78,6 +79,8 @@ export default function OperatorPage() {
           )}
         </section>
       )}
+
+      {driver && <DriverTicketsWallet driver={driver} />}
     </div>
   );
 }

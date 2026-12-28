@@ -4,7 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { ClassBadge } from "@/components/ClassBadge";
 import { api } from "@/lib/api";
-import type { Driver, Machine } from "@/lib/types";
+import type { Driver, DriverTicket, Machine } from "@/lib/types";
 
 export default function DriversPage() {
   const [drivers, setDrivers] = useState<Driver[]>([]);
@@ -18,6 +18,7 @@ export default function DriversPage() {
   const [loginEmail, setLoginEmail] = useState("");
   const [pin, setPin] = useState("");
   const [assigned, setAssigned] = useState<string[]>([]);
+  const [ticketsByDriver, setTicketsByDriver] = useState<Record<string, DriverTicket[]>>({});
 
   async function load() {
     const [driverData, machineData] = await Promise.all([
@@ -26,6 +27,15 @@ export default function DriversPage() {
     ]);
     setDrivers(driverData.drivers);
     setMachines(machineData.machines);
+    const ticketEntries = await Promise.all(
+      driverData.drivers.map(async (driver) => {
+        const data = await api<{ tickets: DriverTicket[] }>(
+          `/api/drivers/${encodeURIComponent(driver.id)}/tickets`,
+        );
+        return [driver.id, data.tickets] as const;
+      }),
+    );
+    setTicketsByDriver(Object.fromEntries(ticketEntries));
   }
 
   useEffect(() => {
@@ -98,10 +108,30 @@ export default function DriversPage() {
                       Saved client / site agent email: {driver.client_email}
                     </p>
                   )}
+                  {(() => {
+                    const tickets = ticketsByDriver[driver.id] ?? [];
+                    const expired = tickets.filter((ticket) => ticket.status === "EXPIRED").length;
+                    const soon = tickets.filter((ticket) => ticket.status === "EXPIRING SOON").length;
+                    return (
+                      <p className="mt-1 text-sm font-semibold">
+                        {tickets.length} ticket{tickets.length === 1 ? "" : "s"}
+                        {expired > 0 ? ` · ${expired} EXPIRED` : ""}
+                        {soon > 0 ? ` · ${soon} EXPIRING SOON` : ""}
+                      </p>
+                    );
+                  })()}
                 </div>
-                <Link href={`/drivers/${driver.id}`} className="yard-btn yard-btn-ghost">
-                  Manage
-                </Link>
+                <div className="flex flex-wrap gap-2">
+                  <a
+                    href={`/api/drivers/${encodeURIComponent(driver.id)}/tickets-pdf?download=1`}
+                    className="yard-btn yard-btn-ghost"
+                  >
+                    Tickets PDF
+                  </a>
+                  <Link href={`/drivers/${driver.id}`} className="yard-btn yard-btn-ghost">
+                    Manage
+                  </Link>
+                </div>
               </div>
               <div className="mt-3 space-y-2">
                 {assignedMachines.map((machine) => (

@@ -85,6 +85,31 @@ export interface CustomCheckItem {
   created_at: string;
 }
 
+export type TicketStatus = "VALID" | "EXPIRING SOON" | "EXPIRED";
+
+export const TICKET_TYPES = [
+  "CPCS",
+  "NPORS",
+  "CSCS",
+  "Driver CPC",
+  "UK Driving Licence",
+  "First Aid / Other",
+] as const;
+
+export type TicketType = (typeof TICKET_TYPES)[number];
+
+export interface DriverTicket {
+  id: string;
+  driver_id: string;
+  ticket_type: string;
+  title: string;
+  card_number: string | null;
+  expiry_date: string | null;
+  photo_path: string | null;
+  created_at: string;
+  status: TicketStatus;
+}
+
 export interface Driver {
   id: string;
   name: string;

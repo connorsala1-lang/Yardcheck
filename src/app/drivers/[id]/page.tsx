@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ClassBadge } from "@/components/ClassBadge";
+import { DriverTicketsWallet } from "@/components/DriverTicketsWallet";
 import { api } from "@/lib/api";
 import type { Driver, Machine } from "@/lib/types";
 
@@ -204,6 +205,8 @@ export default function DriverDetailPage() {
           Save assignments
         </button>
       </section>
+
+      <DriverTicketsWallet driver={driver} />
     </div>
   );
 }

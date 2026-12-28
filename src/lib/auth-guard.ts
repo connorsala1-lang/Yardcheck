@@ -40,3 +40,8 @@ export function driverOwnsCheck(driverId: string, checkId: string): boolean {
   const check = getCheck(checkId);
   return Boolean(check && check.driver_id === driverId);
 }
+
+export function canAccessDriverRecord(user: SessionUser, driverId: string): boolean {
+  if (user.role === "office") return true;
+  return (user.driver_id || user.id) === driverId;
+}
