@@ -129,7 +129,7 @@ export const SEED_ROAD_VEHICLES = [
     loler_due_date: null,
     puwer_due_date: null,
     mot_due_date: "2027-03-12",
-    service_due_date: "2027-01-10",
+    service_due_date: "2027-05-12",
     pmi_due_date: "2027-01-15",
     pmi_6wk_due_date: "2027-01-15",
     status: "In service",
@@ -148,7 +148,7 @@ export const SEED_ROAD_VEHICLES = [
     current_mileage: 41220,
     loler_due_date: null,
     puwer_due_date: null,
-    mot_due_date: "2026-12-24",
+    mot_due_date: "2027-04-24",
     service_due_date: "2027-01-20",
     pmi_due_date: "2027-01-04",
     pmi_6wk_due_date: "2027-01-04",
@@ -341,6 +341,31 @@ export const SEED_TICKETS = [
     title: "LGV C",
     card_number: "MILLER880807SM9GH",
     expiry_date: "2028-08-07",
+  },
+] as const;
+
+export const SEED_FEEDBACK = [
+  {
+    id: "FB-001",
+    user_id: "DRV-01",
+    user_name: "Gavin Reid",
+    user_role: "driver",
+    category: "Improvement Idea",
+    message:
+      "Could the check sheet remember the last odometer reading so I do not have to type all the miles again on a cold morning?",
+    page_path: "/operator/check/KPH-V01",
+    status: "NEW",
+  },
+  {
+    id: "FB-002",
+    user_id: "DRV-02",
+    user_name: "Tam Fraser",
+    user_role: "driver",
+    category: "Bug / Problem",
+    message:
+      "The defect photo button is hard to hit with gloves on when I am reporting a hydraulic leak on the dumper.",
+    page_path: "/operator/check/KPH-02",
+    status: "NEW",
   },
 ] as const;
 

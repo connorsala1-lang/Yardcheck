@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { FeedbackModal } from "@/components/FeedbackModal";
 
 const NAV = [
   { href: "/", label: "Dashboard", short: "Home" },
@@ -12,6 +13,7 @@ const NAV = [
   { href: "/drivers", label: "Drivers", short: "Drivers" },
   { href: "/compliance", label: "Fleet Compliance", short: "Alerts" },
   { href: "/checklists", label: "Checklist Manager", short: "Lists" },
+  { href: "/feedback", label: "Feedback", short: "Inbox" },
   { href: "/costing", label: "Job costing", short: "Costs" },
   { href: "/pricing", label: "Pricing", short: "Plans" },
 ];
@@ -20,8 +22,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [newFeedback, setNewFeedback] = useState(0);
   const loginPage = pathname === "/login";
   const operatorMode = pathname === "/operator" || pathname.startsWith("/operator/");
+
+  useEffect(() => {
+    if (loginPage || operatorMode) return;
+    fetch("/api/feedback", { credentials: "include" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (data?.counts?.NEW != null) setNewFeedback(Number(data.counts.NEW));
+      })
+      .catch(() => undefined);
+  }, [loginPage, operatorMode, pathname]);
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
@@ -52,15 +66,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="display text-2xl leading-none text-[var(--amber-2)]">YARDCHECK</div>
             <div className="text-[11px] text-white/70">Operator Mode</div>
           </Link>
-          <button
-            type="button"
-            className="yard-btn yard-btn-ghost !min-h-10 !py-2 text-sm !text-[var(--ink)]"
-            onClick={signOut}
-          >
-            Sign out
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="yard-btn yard-btn-primary !min-h-10 !py-2 text-sm"
+              onClick={() => setFeedbackOpen(true)}
+            >
+              Feedback
+            </button>
+            <button
+              type="button"
+              className="yard-btn yard-btn-ghost !min-h-10 !py-2 text-sm !text-[var(--ink)]"
+              onClick={signOut}
+            >
+              Sign out
+            </button>
+          </div>
         </header>
         <main className="px-4 py-5 sm:px-6 max-w-3xl mx-auto pb-10">{children}</main>
+        <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
       </div>
     );
   }
@@ -86,6 +110,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               }`}
             >
               {item.label}
+              {item.href === "/feedback" && newFeedback > 0 ? ` (${newFeedback})` : ""}
             </Link>
           ))}
         </nav>
@@ -107,15 +132,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="text-[11px] text-white/70">Plant yard · Fife</div>
           </Link>
           <div className="hidden lg:block text-sm text-white/70">Owner / workshop</div>
-          <button
-            type="button"
-            className="yard-btn yard-btn-primary !min-h-10 !py-2 text-sm"
-            onClick={signOut}
-          >
-            Sign out
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="yard-btn yard-btn-ghost !min-h-10 !py-2 text-sm !text-[var(--ink)]"
+              onClick={() => setFeedbackOpen(true)}
+            >
+              Feedback
+            </button>
+            <button
+              type="button"
+              className="yard-btn yard-btn-primary !min-h-10 !py-2 text-sm"
+              onClick={signOut}
+            >
+              Sign out
+            </button>
+          </div>
         </header>
         <main className="px-4 py-5 sm:px-6 lg:px-8 max-w-6xl">{children}</main>
+        <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
       </div>
 
       <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--slate)] text-white border-t border-white/10">

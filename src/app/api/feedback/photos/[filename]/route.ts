@@ -1,0 +1,36 @@
+import fs from "fs";
+import path from "path";
+import { requireSession } from "@/lib/auth-guard";
+import { uploadsDir } from "@/lib/paths";
+import { jsonError } from "@/lib/http";
+
+export const runtime = "nodejs";
+
+const TYPES: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ filename: string }> },
+) {
+  const auth = await requireSession();
+  if (auth.error) return auth.error;
+  const { filename } = await context.params;
+  if (!/^[a-zA-Z0-9._-]+$/.test(filename)) return jsonError("Invalid file", 400);
+  const filePath = path.join(uploadsDir(), filename);
+  if (!filePath.startsWith(uploadsDir()) || !fs.existsSync(filePath)) {
+    return jsonError("Photo not found", 404);
+  }
+  const ext = path.extname(filename).toLowerCase();
+  return new Response(new Uint8Array(fs.readFileSync(filePath)), {
+    headers: {
+      "Content-Type": TYPES[ext] ?? "application/octet-stream",
+      "Cache-Control": "private, max-age=31536000, immutable",
+    },
+  });
+}

@@ -10,6 +10,7 @@ const OFFICE_PREFIXES = [
   "/costing",
   "/pricing",
   "/checks",
+  "/feedback",
 ];
 
 function sessionSecret(): string {
@@ -100,7 +101,15 @@ export async function middleware(request: NextRequest) {
     if (isOfficePage(pathname) && !isApi) {
       return NextResponse.redirect(new URL("/operator", request.url));
     }
-    if (pathname === "/api/dashboard" || pathname === "/api/compliance") {
+    if (
+      pathname === "/api/dashboard" ||
+      pathname === "/api/compliance" ||
+      (pathname === "/api/feedback" && request.method !== "POST") ||
+      pathname.startsWith("/api/feedback/")
+    ) {
+      if (pathname.startsWith("/api/feedback/photos/")) {
+        return NextResponse.next();
+      }
       return NextResponse.json({ error: "Office access required" }, { status: 403 });
     }
   }

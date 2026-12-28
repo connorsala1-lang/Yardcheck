@@ -59,9 +59,71 @@ export interface Machine {
   service_due_date: string | null;
   pmi_due_date: string | null;
   pmi_6wk_due_date: string | null;
+  current_reading?: number | null;
+  service_interval_units?: number | null;
+  next_service_reading?: number | null;
+  usage_unit?: "miles" | "hours" | null;
+  service_prediction?: ServicePrediction | null;
   status: MachineStatus;
   created_at: string;
   updated_at: string;
+}
+
+export type UsageUnit = "miles" | "hours";
+export type ServiceMeterStatus = "OVERDUE" | "DUE SOON" | "OK";
+
+export interface ServiceIntervalSuggestion {
+  interval_units: number;
+  interval_months: number;
+  usage_unit: UsageUnit;
+  label: string;
+}
+
+export interface ServicePrediction {
+  current_reading: number;
+  next_service_reading: number;
+  service_interval_units: number;
+  usage_unit: UsageUnit;
+  units_remaining: number;
+  usage_per_week: number | null;
+  predicted_days_until_service: number | null;
+  predicted_service_date: string | null;
+  status: ServiceMeterStatus;
+  pill: string;
+}
+
+export interface AssetReading {
+  id: number;
+  asset_id: string;
+  reading: number;
+  unit: UsageUnit;
+  recorded_at: string;
+  source: string;
+  driver_id: string | null;
+}
+
+export const FEEDBACK_CATEGORIES = [
+  "Bug / Problem",
+  "Improvement Idea",
+  "Something Missing",
+  "General",
+] as const;
+
+export type FeedbackCategory = (typeof FEEDBACK_CATEGORIES)[number];
+export type FeedbackStatus = "NEW" | "REVIEWED" | "DONE";
+
+export interface AppFeedback {
+  id: string;
+  user_id: string;
+  user_name: string;
+  user_role: AuthRole;
+  category: FeedbackCategory | string;
+  message: string;
+  page_path: string | null;
+  photo_path: string | null;
+  status: FeedbackStatus;
+  office_note: string | null;
+  created_at: string;
 }
 
 export type FleetSection =

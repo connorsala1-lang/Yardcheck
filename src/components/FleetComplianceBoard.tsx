@@ -16,6 +16,7 @@ import {
   sortMachinesByUrgency,
   type CompliancePriority,
 } from "@/lib/fleet";
+import { suggestServiceInterval } from "@/lib/service-prediction";
 import type { Driver, FleetSection, Machine } from "@/lib/types";
 
 const PRIORITY_STYLES: Record<CompliancePriority, string> = {
@@ -31,6 +32,9 @@ type DateDraft = {
   pmi_6wk_due_date: string;
   loler_due_date: string;
   puwer_due_date: string;
+  current_reading: string;
+  next_service_reading: string;
+  service_interval_units: string;
 };
 
 function draftFromMachine(machine: Machine): DateDraft {
@@ -40,6 +44,13 @@ function draftFromMachine(machine: Machine): DateDraft {
     pmi_6wk_due_date: machine.pmi_6wk_due_date ?? machine.pmi_due_date ?? "",
     loler_due_date: machine.loler_due_date ?? "",
     puwer_due_date: machine.puwer_due_date ?? "",
+    current_reading: String(machine.current_reading ?? machine.service_prediction?.current_reading ?? ""),
+    next_service_reading: String(
+      machine.next_service_reading ?? machine.service_prediction?.next_service_reading ?? "",
+    ),
+    service_interval_units: String(
+      machine.service_interval_units ?? machine.service_prediction?.service_interval_units ?? "",
+    ),
   };
 }
 
@@ -109,6 +120,11 @@ export function FleetComplianceBoard({
           pmi_6wk_due_date: draft.pmi_6wk_due_date || null,
           loler_due_date: draft.loler_due_date || null,
           puwer_due_date: draft.puwer_due_date || null,
+          current_reading: draft.current_reading === "" ? null : Number(draft.current_reading),
+          next_service_reading:
+            draft.next_service_reading === "" ? null : Number(draft.next_service_reading),
+          service_interval_units:
+            draft.service_interval_units === "" ? null : Number(draft.service_interval_units),
         }),
       });
       onMachineUpdated(data.machine);
@@ -197,7 +213,31 @@ export function FleetComplianceBoard({
                     {dues.length === 0 && (
                       <span className="text-sm text-[var(--ink-soft)]">No due dates set</span>
                     )}
+                    {machine.service_prediction && (
+                      <span
+                        className={`inline-flex rounded-full px-2.5 py-1 text-xs font-extrabold uppercase ${
+                          machine.service_prediction.status === "OVERDUE"
+                            ? "bg-[var(--red-bg)] text-[var(--red)]"
+                            : machine.service_prediction.status === "DUE SOON"
+                              ? "bg-[var(--orange-bg)] text-[var(--orange)]"
+                              : "bg-[var(--green-bg)] text-[var(--green)]"
+                        }`}
+                      >
+                        {machine.service_prediction.pill}
+                      </span>
+                    )}
                   </div>
+                  {machine.service_prediction && (
+                    <p className="mt-2 text-sm text-[var(--ink-soft)]">
+                      Current {Math.round(machine.service_prediction.current_reading).toLocaleString("en-GB")}{" "}
+                      {machine.service_prediction.usage_unit} · Next service{" "}
+                      {Math.round(machine.service_prediction.next_service_reading).toLocaleString("en-GB")}{" "}
+                      {machine.service_prediction.usage_unit}
+                      {machine.service_prediction.predicted_service_date
+                        ? ` · Predicted ${formatDate(machine.service_prediction.predicted_service_date)}`
+                        : ""}
+                    </p>
+                  )}
                 </div>
                 <StatusBadge value={machine.status} />
               </div>
@@ -305,6 +345,50 @@ export function FleetComplianceBoard({
                   </>
                 )}
               </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <label className="block text-sm font-bold">
+                  Current {machine.service_prediction?.usage_unit ?? "reading"}
+                  <input
+                    className="yard-input mt-1"
+                    inputMode="decimal"
+                    value={draft.current_reading}
+                    onChange={(event) =>
+                      setDrafts((current) => ({
+                        ...current,
+                        [machine.id]: { ...draft, current_reading: event.target.value },
+                      }))
+                    }
+                  />
+                </label>
+                <label className="block text-sm font-bold">
+                  Next service target
+                  <input
+                    className="yard-input mt-1"
+                    inputMode="decimal"
+                    value={draft.next_service_reading}
+                    onChange={(event) =>
+                      setDrafts((current) => ({
+                        ...current,
+                        [machine.id]: { ...draft, next_service_reading: event.target.value },
+                      }))
+                    }
+                  />
+                </label>
+                <label className="block text-sm font-bold">
+                  Service interval
+                  <input
+                    className="yard-input mt-1"
+                    inputMode="numeric"
+                    value={draft.service_interval_units}
+                    onChange={(event) =>
+                      setDrafts((current) => ({
+                        ...current,
+                        [machine.id]: { ...draft, service_interval_units: event.target.value },
+                      }))
+                    }
+                  />
+                </label>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -313,6 +397,49 @@ export function FleetComplianceBoard({
                   onClick={() => saveDates(machine)}
                 >
                   {savingId === machine.id ? "Saving…" : "Save dates"}
+                </button>
+                <button
+                  type="button"
+                  className="yard-btn yard-btn-ghost !min-h-10"
+                  onClick={() => {
+                    const suggestion = suggestServiceInterval(machine.make_model, machine.category);
+                    setDrafts((current) => ({
+                      ...current,
+                      [machine.id]: {
+                        ...draft,
+                        service_interval_units: String(suggestion.interval_units),
+                      },
+                    }));
+                  }}
+                >
+                  Suggest for model
+                </button>
+                <button
+                  type="button"
+                  className="yard-btn yard-btn-dark !min-h-10"
+                  disabled={savingId === machine.id}
+                  onClick={async () => {
+                    setSavingId(machine.id);
+                    setError("");
+                    try {
+                      const data = await api<{ machine: Machine }>(
+                        `/api/machines/${machine.id}/mark-serviced`,
+                        { method: "POST" },
+                      );
+                      onMachineUpdated(data.machine);
+                      setDrafts((current) => {
+                        const next = { ...current };
+                        delete next[machine.id];
+                        return next;
+                      });
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not mark serviced");
+                    } finally {
+                      setSavingId(null);
+                    }
+                  }}
+                >
+                  Mark Serviced
                 </button>
                 <Link href={`/fleet/${machine.id}`} className="yard-btn yard-btn-ghost !min-h-10">
                   Details

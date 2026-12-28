@@ -5,6 +5,7 @@ import {
   SEED_CHECKS,
   SEED_DEFECTS,
   SEED_DRIVERS,
+  SEED_FEEDBACK,
   SEED_JOBS,
   SEED_MACHINES,
   SEED_OFFICE_USER,
@@ -15,6 +16,8 @@ import { hashSecret } from "./auth";
 import {
   isRoadVehicle,
   vehicleClassForCategory,
+  type AppFeedback,
+  type AssetReading,
   type CheckItemMaster,
   type CheckItemResult,
   type CheckSubmitPayload,
@@ -25,15 +28,23 @@ import {
   type Defect,
   type Driver,
   type DriverTicket,
+  type FeedbackStatus,
   type JobCost,
   type TicketStatus,
   type Machine,
   type MachineCostSummary,
   type PrestartCheck,
   type PrestartCheckDetail,
+  type UsageUnit,
   type VehicleClass,
 } from "./types";
 import { customScopeForMachine } from "./fleet";
+import {
+  addMonthsIso,
+  predictService,
+  suggestServiceInterval,
+  usageUnitFor,
+} from "./service-prediction";
 
 type SqliteDb = Database.Database;
 
@@ -77,6 +88,22 @@ function mapMachine(row: Record<string, unknown>): Machine {
       ((row.pmi_6wk_due_date as string | null) ??
         (row.pmi_due_date as string | null)) ??
       null,
+    current_reading:
+      row.current_reading == null
+        ? isRoadVehicle(
+            ((row.vehicle_class as VehicleClass) ||
+              vehicleClassForCategory(String(row.category))) as VehicleClass,
+          )
+          ? row.current_mileage == null
+            ? null
+            : Number(row.current_mileage)
+          : Number(row.current_hours)
+        : Number(row.current_reading),
+    service_interval_units:
+      row.service_interval_units == null ? null : Number(row.service_interval_units),
+    next_service_reading:
+      row.next_service_reading == null ? null : Number(row.next_service_reading),
+    usage_unit: ((row.usage_unit as UsageUnit | null) ?? null) as UsageUnit | null,
     status: row.status as Machine["status"],
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
@@ -216,7 +243,11 @@ function migrate(db: SqliteDb) {
       mot_due_date TEXT,
       service_due_date TEXT,
       pmi_due_date TEXT,
-      pmi_6wk_due_date TEXT
+      pmi_6wk_due_date TEXT,
+      current_reading REAL,
+      service_interval_units INTEGER,
+      next_service_reading REAL,
+      usage_unit TEXT
     );
 
     CREATE TABLE IF NOT EXISTS drivers (
@@ -354,10 +385,37 @@ function migrate(db: SqliteDb) {
       FOREIGN KEY (driver_id) REFERENCES drivers(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS asset_readings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id TEXT NOT NULL,
+      reading REAL NOT NULL,
+      unit TEXT NOT NULL,
+      recorded_at TEXT NOT NULL,
+      source TEXT NOT NULL,
+      driver_id TEXT,
+      FOREIGN KEY (asset_id) REFERENCES machines(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS app_feedback (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      user_role TEXT NOT NULL,
+      category TEXT NOT NULL,
+      message TEXT NOT NULL,
+      page_path TEXT,
+      photo_path TEXT,
+      status TEXT NOT NULL DEFAULT 'NEW',
+      office_note TEXT,
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_checks_machine ON prestart_checks(machine_id);
     CREATE INDEX IF NOT EXISTS idx_checks_time ON prestart_checks(date_time);
     CREATE INDEX IF NOT EXISTS idx_defects_status ON defects(status, rating);
     CREATE INDEX IF NOT EXISTS idx_jobs_machine ON job_cost_log(machine_id);
+    CREATE INDEX IF NOT EXISTS idx_asset_readings_asset ON asset_readings(asset_id, recorded_at);
+    CREATE INDEX IF NOT EXISTS idx_feedback_status ON app_feedback(status, created_at);
   `);
   ensureMachineColumns(db);
   ensureDriverColumns(db);
@@ -394,6 +452,10 @@ function ensureMachineColumns(db: SqliteDb) {
     ["service_due_date", "TEXT"],
     ["pmi_due_date", "TEXT"],
     ["pmi_6wk_due_date", "TEXT"],
+    ["current_reading", "REAL"],
+    ["service_interval_units", "INTEGER"],
+    ["next_service_reading", "REAL"],
+    ["usage_unit", "TEXT"],
   ];
   for (const [name, ddl] of additions) {
     if (!columns.has(name)) {
@@ -745,6 +807,126 @@ function seedDriverTickets(db: SqliteDb) {
   }
 }
 
+function daysAgoIso(days: number, hour = 8): string {
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  date.setHours(hour, 15, 0, 0);
+  return date.toISOString();
+}
+
+function seedServiceTracking(db: SqliteDb) {
+  const machines = db.prepare("SELECT * FROM machines").all() as Record<string, unknown>[];
+  const update = db.prepare(`
+    UPDATE machines
+    SET current_reading = ?, service_interval_units = ?, next_service_reading = ?, usage_unit = ?,
+        current_hours = CASE WHEN ? = 'hours' THEN ? ELSE current_hours END,
+        current_mileage = CASE WHEN ? = 'miles' THEN ? ELSE current_mileage END,
+        next_service_hours = CASE WHEN ? = 'hours' THEN ? ELSE next_service_hours END,
+        service_due_date = COALESCE(?, service_due_date)
+    WHERE id = ?
+  `);
+  const insertReading = db.prepare(`
+    INSERT INTO asset_readings (asset_id, reading, unit, recorded_at, source, driver_id)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  const readingCount = db.prepare(
+    "SELECT COUNT(*) AS n FROM asset_readings WHERE asset_id = ?",
+  );
+
+  for (const row of machines) {
+    const machine = mapMachine(row);
+    const suggestion = suggestServiceInterval(machine.make_model, machine.category);
+    const unit = usageUnitFor(machine);
+    const current =
+      machine.current_reading ??
+      (unit === "miles" ? Number(machine.current_mileage ?? 0) : Number(machine.current_hours ?? 0));
+    let next = machine.next_service_reading;
+    let interval = machine.service_interval_units ?? suggestion.interval_units;
+    let serviceDue: string | null = null;
+
+    const firstTimeV01 =
+      machine.id === "KPH-V01" &&
+      (machine.next_service_reading == null || machine.service_due_date === "2027-01-10");
+    if (machine.id === "KPH-V02" && machine.mot_due_date === "2026-12-24") {
+      db.prepare("UPDATE machines SET mot_due_date = ? WHERE id = ?").run("2027-04-24", machine.id);
+    }
+    if (firstTimeV01) {
+      interval = 12500;
+      next = current + 550;
+      serviceDue = "2027-05-12";
+    } else if (next == null) {
+      if (unit === "hours" && machine.next_service_hours) {
+        next = machine.next_service_hours;
+      } else {
+        next = current + Math.max(interval - 1800, 2200);
+      }
+    }
+
+    if (
+      machine.current_reading == null ||
+      machine.service_interval_units == null ||
+      machine.next_service_reading == null ||
+      !machine.usage_unit ||
+      firstTimeV01
+    ) {
+      update.run(
+        current,
+        interval,
+        next,
+        unit,
+        unit,
+        current,
+        unit,
+        current,
+        unit,
+        next,
+        serviceDue,
+        machine.id,
+      );
+    }
+
+    const existing = (readingCount.get(machine.id) as { n: number }).n;
+    if (existing > 0) continue;
+
+    const weekly =
+      machine.id === "KPH-V01" ? 420 : unit === "miles" ? (machine.vehicle_class === "Lorry" ? 780 : 260) : 18;
+    const history = [28, 21, 14, 7, 0];
+    history.forEach((days, index) => {
+      const reading = Math.max(0, current - weekly * ((history.length - 1 - index) * 1));
+      insertReading.run(
+        machine.id,
+        reading,
+        unit,
+        daysAgoIso(days, 7 + index),
+        days === 0 ? "seed" : "seed_history",
+        null,
+      );
+    });
+  }
+}
+
+function seedFeedback(db: SqliteDb) {
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO app_feedback (
+      id, user_id, user_name, user_role, category, message, page_path, photo_path, status, office_note, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?)
+  `);
+  const stamp = nowIso();
+  for (const item of SEED_FEEDBACK) {
+    insert.run(
+      item.id,
+      item.user_id,
+      item.user_name,
+      item.user_role,
+      item.category,
+      item.message,
+      item.page_path,
+      item.status,
+      stamp,
+    );
+  }
+}
+
 function initializeDatabase(db: SqliteDb) {
   db.pragma("busy_timeout = 15000");
   db.pragma("foreign_keys = ON");
@@ -756,6 +938,8 @@ function initializeDatabase(db: SqliteDb) {
     ensureFleetExtensions(db);
     seedAuthAccounts(db);
     seedDriverTickets(db);
+    seedServiceTracking(db);
+    seedFeedback(db);
   });
   // BEGIN IMMEDIATE serializes cold-start schema creation and seeding.
   init.immediate();
@@ -775,32 +959,106 @@ export function getDb(): SqliteDb {
   return globalForDb.yardcheckDb;
 }
 
-export function listMachines(): Machine[] {
+function mapReading(row: Record<string, unknown>): AssetReading {
+  return {
+    id: Number(row.id),
+    asset_id: String(row.asset_id),
+    reading: Number(row.reading),
+    unit: (row.unit as UsageUnit) || "hours",
+    recorded_at: String(row.recorded_at),
+    source: String(row.source),
+    driver_id: (row.driver_id as string | null) ?? null,
+  };
+}
+
+export function listAssetReadings(assetId: string): AssetReading[] {
   return (
     getDb()
-      .prepare(
-        "SELECT * FROM machines ORDER BY CASE vehicle_class WHEN 'Plant' THEN 0 WHEN 'Van' THEN 1 ELSE 2 END, id",
-      )
-      .all() as Record<string, unknown>[]
-  ).map(mapMachine);
+      .prepare("SELECT * FROM asset_readings WHERE asset_id = ? ORDER BY recorded_at, id")
+      .all(assetId) as Record<string, unknown>[]
+  ).map(mapReading);
+}
+
+function withPrediction(machine: Machine, readings?: AssetReading[]): Machine {
+  const points = readings ?? listAssetReadings(machine.id);
+  return { ...machine, service_prediction: predictService(machine, points) };
+}
+
+function attachPredictions(machines: Machine[]): Machine[] {
+  const rows = getDb()
+    .prepare("SELECT * FROM asset_readings ORDER BY recorded_at, id")
+    .all() as Record<string, unknown>[];
+  const grouped = new Map<string, AssetReading[]>();
+  for (const row of rows) {
+    const reading = mapReading(row);
+    const list = grouped.get(reading.asset_id) ?? [];
+    list.push(reading);
+    grouped.set(reading.asset_id, list);
+  }
+  return machines.map((machine) => withPrediction(machine, grouped.get(machine.id) ?? []));
+}
+
+export function recordAssetReading(input: {
+  asset_id: string;
+  reading: number;
+  unit: UsageUnit;
+  source: string;
+  driver_id?: string | null;
+  recorded_at?: string;
+}): void {
+  getDb()
+    .prepare(
+      `INSERT INTO asset_readings (asset_id, reading, unit, recorded_at, source, driver_id)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.asset_id,
+      input.reading,
+      input.unit,
+      input.recorded_at ?? nowIso(),
+      input.source,
+      input.driver_id ?? null,
+    );
+}
+
+export function listMachines(): Machine[] {
+  return attachPredictions(
+    (
+      getDb()
+        .prepare(
+          "SELECT * FROM machines ORDER BY CASE vehicle_class WHEN 'Plant' THEN 0 WHEN 'Van' THEN 1 ELSE 2 END, id",
+        )
+        .all() as Record<string, unknown>[]
+    ).map(mapMachine),
+  );
 }
 
 export function getMachine(id: string): Machine | null {
   const row = getDb().prepare("SELECT * FROM machines WHERE id = ?").get(id) as
     | Record<string, unknown>
     | undefined;
-  return row ? mapMachine(row) : null;
+  return row ? withPrediction(mapMachine(row)) : null;
 }
 
 export function createMachine(input: Omit<Machine, "created_at" | "updated_at">): Machine {
   const stamp = nowIso();
+  const suggestion = suggestServiceInterval(input.make_model, input.category);
+  const unit = input.usage_unit || usageUnitFor(input);
+  const current =
+    input.current_reading ??
+    (unit === "miles" ? Number(input.current_mileage ?? 0) : Number(input.current_hours ?? 0));
+  const interval = input.service_interval_units ?? suggestion.interval_units;
+  const nextReading =
+    input.next_service_reading ??
+    (unit === "hours" ? Number(input.next_service_hours || current + interval) : current + interval);
   getDb()
     .prepare(
       `INSERT INTO machines (
         id, name, vehicle_class, category, make_model, serial_no, registration, current_hours, last_service_hours,
         next_service_hours, current_mileage, loler_due_date, puwer_due_date, mot_due_date,
-        service_due_date, pmi_due_date, pmi_6wk_due_date, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        service_due_date, pmi_due_date, pmi_6wk_due_date, current_reading, service_interval_units,
+        next_service_reading, usage_unit, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.id,
@@ -810,20 +1068,30 @@ export function createMachine(input: Omit<Machine, "created_at" | "updated_at">)
       input.make_model,
       input.serial_no,
       input.registration,
-      input.current_hours,
+      unit === "hours" ? current : input.current_hours,
       input.last_service_hours,
-      input.next_service_hours,
-      input.current_mileage,
+      unit === "hours" ? nextReading : input.next_service_hours,
+      unit === "miles" ? current : input.current_mileage,
       input.loler_due_date,
       input.puwer_due_date,
       input.mot_due_date,
       input.service_due_date,
       input.pmi_6wk_due_date ?? input.pmi_due_date,
       input.pmi_6wk_due_date ?? input.pmi_due_date,
+      current,
+      interval,
+      nextReading,
+      unit,
       input.status,
       stamp,
       stamp,
     );
+  recordAssetReading({
+    asset_id: input.id,
+    reading: current,
+    unit,
+    source: "office",
+  });
   return getMachine(input.id)!;
 }
 
@@ -839,13 +1107,29 @@ export function updateMachine(
       (next as Record<string, unknown>)[key] = value;
     }
   }
+  const unit = (next.usage_unit as UsageUnit) || usageUnitFor(next);
+  if (patch.current_reading != null) {
+    if (unit === "miles") next.current_mileage = Number(patch.current_reading);
+    else next.current_hours = Number(patch.current_reading);
+  } else if (patch.current_mileage != null && unit === "miles") {
+    next.current_reading = Number(patch.current_mileage);
+  } else if (patch.current_hours != null && unit === "hours") {
+    next.current_reading = Number(patch.current_hours);
+  }
+  if (patch.next_service_reading != null && unit === "hours") {
+    next.next_service_hours = Number(patch.next_service_reading);
+  } else if (patch.next_service_hours != null && unit === "hours") {
+    next.next_service_reading = Number(patch.next_service_hours);
+  }
+  next.usage_unit = unit;
   getDb()
     .prepare(
       `UPDATE machines SET
         name = ?, vehicle_class = ?, category = ?, make_model = ?, serial_no = ?, registration = ?,
         current_hours = ?, last_service_hours = ?, next_service_hours = ?, current_mileage = ?,
         loler_due_date = ?, puwer_due_date = ?, mot_due_date = ?, service_due_date = ?,
-        pmi_due_date = ?, pmi_6wk_due_date = ?, status = ?, updated_at = ?
+        pmi_due_date = ?, pmi_6wk_due_date = ?, current_reading = ?, service_interval_units = ?,
+        next_service_reading = ?, usage_unit = ?, status = ?, updated_at = ?
       WHERE id = ?`,
     )
     .run(
@@ -865,11 +1149,44 @@ export function updateMachine(
       next.service_due_date,
       next.pmi_6wk_due_date ?? next.pmi_due_date,
       next.pmi_6wk_due_date ?? next.pmi_due_date,
+      next.current_reading ?? null,
+      next.service_interval_units ?? null,
+      next.next_service_reading ?? null,
+      next.usage_unit ?? unit,
       next.status,
       next.updated_at,
       id,
     );
+  if (
+    patch.current_reading != null ||
+    patch.current_mileage != null ||
+    patch.current_hours != null
+  ) {
+    recordAssetReading({
+      asset_id: id,
+      reading: Number(next.current_reading ?? 0),
+      unit,
+      source: "office",
+    });
+  }
   return getMachine(id);
+}
+
+export function markMachineServiced(id: string): Machine | null {
+  const machine = getMachine(id);
+  if (!machine) return null;
+  const suggestion = suggestServiceInterval(machine.make_model, machine.category);
+  const interval = machine.service_interval_units ?? suggestion.interval_units;
+  const current = Number(machine.current_reading ?? 0);
+  const nextReading = current + interval;
+  const today = todayDate();
+  return updateMachine(id, {
+    last_service_hours: machine.usage_unit === "hours" ? current : machine.last_service_hours,
+    next_service_hours: machine.usage_unit === "hours" ? nextReading : machine.next_service_hours,
+    next_service_reading: nextReading,
+    service_interval_units: interval,
+    service_due_date: addMonthsIso(today, suggestion.interval_months),
+  });
 }
 
 export function deleteMachine(id: string): { ok: boolean; error?: string } {
@@ -1320,25 +1637,41 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
       }
     }
 
+    const unit = usageUnitFor(machine);
     if (isRoadVehicle(machine.vehicle_class)) {
       db.prepare(
-        "UPDATE machines SET current_mileage = ?, status = ?, updated_at = ? WHERE id = ?",
+        "UPDATE machines SET current_mileage = ?, current_reading = ?, usage_unit = ?, status = ?, updated_at = ? WHERE id = ?",
       ).run(
         payload.engine_hours,
+        payload.engine_hours,
+        unit,
         hasStop ? "Stopped" : machine.status,
         stamp,
         payload.machine_id,
       );
     } else {
       db.prepare(
-        "UPDATE machines SET current_hours = ?, status = ?, updated_at = ? WHERE id = ?",
+        "UPDATE machines SET current_hours = ?, current_reading = ?, usage_unit = ?, status = ?, updated_at = ? WHERE id = ?",
       ).run(
         payload.engine_hours,
+        payload.engine_hours,
+        unit,
         hasStop ? "Stopped" : machine.status,
         stamp,
         payload.machine_id,
       );
     }
+    db.prepare(
+      `INSERT INTO asset_readings (asset_id, reading, unit, recorded_at, source, driver_id)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(
+      payload.machine_id,
+      payload.engine_hours,
+      unit,
+      stamp,
+      "check_sheet",
+      payload.driver_id ?? null,
+    );
   });
 
   tx();
@@ -1779,4 +2112,93 @@ export function deleteDriverTicket(driverId: string, ticketId: string): boolean 
     .prepare("DELETE FROM driver_tickets WHERE id = ? AND driver_id = ?")
     .run(ticketId, driverId);
   return result.changes > 0;
+}
+
+function mapFeedback(row: Record<string, unknown>): AppFeedback {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    user_name: String(row.user_name),
+    user_role: row.user_role === "office" ? "office" : "driver",
+    category: String(row.category),
+    message: String(row.message),
+    page_path: (row.page_path as string | null) ?? null,
+    photo_path: (row.photo_path as string | null) ?? null,
+    status: (["NEW", "REVIEWED", "DONE"].includes(String(row.status))
+      ? String(row.status)
+      : "NEW") as FeedbackStatus,
+    office_note: (row.office_note as string | null) ?? null,
+    created_at: String(row.created_at),
+  };
+}
+
+export function listFeedback(): AppFeedback[] {
+  return (
+    getDb()
+      .prepare("SELECT * FROM app_feedback ORDER BY created_at DESC, id DESC")
+      .all() as Record<string, unknown>[]
+  ).map(mapFeedback);
+}
+
+export function feedbackCounts(): Record<FeedbackStatus, number> {
+  const counts: Record<FeedbackStatus, number> = { NEW: 0, REVIEWED: 0, DONE: 0 };
+  const rows = getDb()
+    .prepare("SELECT status, COUNT(*) AS n FROM app_feedback GROUP BY status")
+    .all() as { status: string; n: number }[];
+  for (const row of rows) {
+    if (row.status === "NEW" || row.status === "REVIEWED" || row.status === "DONE") {
+      counts[row.status] = row.n;
+    }
+  }
+  return counts;
+}
+
+export function createFeedback(input: {
+  user_id: string;
+  user_name: string;
+  user_role: "driver" | "office";
+  category: string;
+  message: string;
+  page_path?: string | null;
+  photo_path?: string | null;
+}): AppFeedback {
+  const db = getDb();
+  const id = nextPrefixedId(db, "app_feedback", "FB-", 3);
+  db.prepare(
+    `INSERT INTO app_feedback (
+      id, user_id, user_name, user_role, category, message, page_path, photo_path, status, office_note, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'NEW', NULL, ?)`,
+  ).run(
+    id,
+    input.user_id,
+    input.user_name,
+    input.user_role,
+    input.category,
+    input.message,
+    input.page_path ?? null,
+    input.photo_path ?? null,
+    nowIso(),
+  );
+  return mapFeedback(
+    db.prepare("SELECT * FROM app_feedback WHERE id = ?").get(id) as Record<string, unknown>,
+  );
+}
+
+export function updateFeedback(
+  id: string,
+  patch: { status?: FeedbackStatus; office_note?: string | null },
+): AppFeedback | null {
+  const current = getDb().prepare("SELECT * FROM app_feedback WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!current) return null;
+  const status = patch.status ?? (current.status as FeedbackStatus);
+  const office_note =
+    patch.office_note === undefined ? ((current.office_note as string | null) ?? null) : patch.office_note;
+  getDb()
+    .prepare("UPDATE app_feedback SET status = ?, office_note = ? WHERE id = ?")
+    .run(status, office_note, id);
+  return mapFeedback(
+    getDb().prepare("SELECT * FROM app_feedback WHERE id = ?").get(id) as Record<string, unknown>,
+  );
 }

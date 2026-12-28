@@ -73,6 +73,26 @@ export async function PATCH(
         : body.current_mileage == null || body.current_mileage === ""
           ? null
           : Number(body.current_mileage),
+    current_reading:
+      body.current_reading === undefined
+        ? undefined
+        : body.current_reading == null || body.current_reading === ""
+          ? null
+          : Number(body.current_reading),
+    service_interval_units:
+      body.service_interval_units === undefined
+        ? undefined
+        : body.service_interval_units == null || body.service_interval_units === ""
+          ? null
+          : Number(body.service_interval_units),
+    next_service_reading:
+      body.next_service_reading === undefined
+        ? undefined
+        : body.next_service_reading == null || body.next_service_reading === ""
+          ? null
+          : Number(body.next_service_reading),
+    usage_unit:
+      body.usage_unit === "miles" || body.usage_unit === "hours" ? body.usage_unit : undefined,
     loler_due_date:
       body.loler_due_date === undefined
         ? undefined

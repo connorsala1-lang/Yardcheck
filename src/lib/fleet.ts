@@ -102,12 +102,28 @@ export function soonestDue(machine: Machine, today = new Date()): DueEntry | nul
   return machineDueEntries(machine, today)[0] ?? null;
 }
 
+export function meterUrgencyDays(machine: Machine): number | null {
+  const prediction = machine.service_prediction;
+  if (!prediction) return null;
+  if (prediction.status === "OVERDUE" || prediction.units_remaining <= 0) {
+    return prediction.predicted_days_until_service != null
+      ? Math.min(prediction.predicted_days_until_service, -1)
+      : -1;
+  }
+  if (prediction.status === "DUE SOON") {
+    return prediction.predicted_days_until_service ?? 14;
+  }
+  return prediction.predicted_days_until_service;
+}
+
 export function compliancePriority(machine: Machine, today = new Date()): CompliancePriority {
   const soonest = soonestDue(machine, today);
-  if (!soonest) return "ok";
-  if (soonest.days < 0) return "overdue";
-  if (soonest.days <= 14) return "due_14";
-  if (soonest.days <= 30) return "due_30";
+  const meterDays = meterUrgencyDays(machine);
+  const calendarDays = soonest?.days ?? 99999;
+  const days = Math.min(calendarDays, meterDays ?? 99999);
+  if (machine.service_prediction?.status === "OVERDUE" || days < 0) return "overdue";
+  if (machine.service_prediction?.status === "DUE SOON" || days <= 14) return "due_14";
+  if (days <= 30) return "due_30";
   return "ok";
 }
 
@@ -124,9 +140,11 @@ export function sortMachinesByUrgency(machines: Machine[], today = new Date()): 
     const bDue = soonestDue(b, today);
     const aPriority = compliancePriority(a, today);
     const bPriority = compliancePriority(b, today);
+    const aDays = Math.min(aDue?.days ?? 99999, meterUrgencyDays(a) ?? 99999);
+    const bDays = Math.min(bDue?.days ?? 99999, meterUrgencyDays(b) ?? 99999);
     return (
       PRIORITY_ORDER[aPriority] - PRIORITY_ORDER[bPriority] ||
-      (aDue?.days ?? 99999) - (bDue?.days ?? 99999) ||
+      aDays - bDays ||
       a.id.localeCompare(b.id)
     );
   });

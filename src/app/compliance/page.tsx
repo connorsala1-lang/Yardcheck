@@ -30,8 +30,9 @@ export default function CompliancePage() {
         </p>
         <h1 className="display text-4xl">Fleet Compliance</h1>
         <p className="mt-2 text-[var(--ink-soft)]">
-          Assets are sorted by the soonest MOT, service, 6-weekly PMI, LOLER or PUWER date.
-          Overdue machines stay at the top of every category. Edit a date and save to SQLite.
+          Assets are sorted by whichever comes first: calendar MOT, service, 6-weekly PMI, LOLER
+          or PUWER dates, or mileage/hours remaining before the next service. A van that hits its
+          service miles early rises to the top even if the calendar date is months away.
         </p>
       </div>
       {error && <p className="font-bold text-[var(--red)]">{error}</p>}
