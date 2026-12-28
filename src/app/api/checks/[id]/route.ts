@@ -12,3 +12,22 @@ export async function GET(
   if (!check) return jsonError("Check not found", 404);
   return jsonOk({ check });
 }
+
+function lockedResponse() {
+  return jsonError(
+    "This inspection is submitted and locked. No further edits are allowed.",
+    409,
+  );
+}
+
+export async function PATCH() {
+  return lockedResponse();
+}
+
+export async function PUT() {
+  return lockedResponse();
+}
+
+export async function DELETE() {
+  return lockedResponse();
+}

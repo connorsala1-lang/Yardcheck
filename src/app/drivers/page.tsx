@@ -14,6 +14,7 @@ export default function DriversPage() {
   const [name, setName] = useState("");
   const [tickets, setTickets] = useState("");
   const [site, setSite] = useState("");
+  const [clientEmail, setClientEmail] = useState("");
   const [assigned, setAssigned] = useState<string[]>([]);
 
   async function load() {
@@ -39,12 +40,14 @@ export default function DriversPage() {
           name,
           tickets_certs: tickets,
           primary_site: site,
+          client_email: clientEmail,
           assigned_machine_ids: assigned,
         }),
       });
       setName("");
       setTickets("");
       setSite("");
+      setClientEmail("");
       setAssigned([]);
       setOpen(false);
       await load();
@@ -79,6 +82,11 @@ export default function DriversPage() {
                   <h2 className="display text-3xl">{driver.name}</h2>
                   <p className="text-sm text-[var(--ink-soft)]">{driver.tickets_certs}</p>
                   <p className="mt-1 font-semibold">{driver.primary_site}</p>
+                  {driver.client_email && (
+                    <p className="text-sm text-[var(--ink-soft)]">
+                      Saved client / site agent email: {driver.client_email}
+                    </p>
+                  )}
                 </div>
                 <Link href={`/drivers/${driver.id}`} className="yard-btn yard-btn-ghost">
                   Manage
@@ -142,6 +150,16 @@ export default function DriversPage() {
               value={site}
               onChange={(event) => setSite(event.target.value)}
             />
+            <label className="block">
+              <span className="text-sm font-bold">Saved client / site agent email</span>
+              <input
+                className="yard-input mt-1"
+                type="email"
+                placeholder="siteagent@example.co.uk"
+                value={clientEmail}
+                onChange={(event) => setClientEmail(event.target.value)}
+              />
+            </label>
             <div className="space-y-2">
               <div className="text-sm font-bold">Assign machines</div>
               {machines.map((machine) => (

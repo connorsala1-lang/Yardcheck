@@ -192,6 +192,7 @@ export const SEED_DRIVERS = [
       "CPCS 360° Excavator (A59), CPCS Forward Tipping Dumper (A09), UK driving licence (B)",
     assigned_machine_ids: ["KPH-01", "KPH-05", "KPH-V01"],
     primary_site: "Dunfermline Housing Plot 4",
+    client_email: "siteagent@dunfermlinehomes.co.uk",
     active: true,
   },
   {
@@ -201,6 +202,7 @@ export const SEED_DRIVERS = [
       "CPCS Forward Tipping Dumper (A09), CPCS Ride-on Roller (A31), LGV C+E",
     assigned_machine_ids: ["KPH-02", "KPH-04", "KPH-L01"],
     primary_site: "Cowdenbeath Roadworks",
+    client_email: "agent@fiferoadworks.co.uk",
     active: true,
   },
   {
@@ -209,6 +211,7 @@ export const SEED_DRIVERS = [
     tickets_certs: "CPCS Telehandler (A17), CPCS Slinger/Signaller (A40), UK driving licence (B)",
     assigned_machine_ids: ["KPH-03", "KPH-V02"],
     primary_site: "Kirkcaldy Civils",
+    client_email: "civils@kirkcaldycontracting.co.uk",
     active: true,
   },
   {
@@ -217,6 +220,7 @@ export const SEED_DRIVERS = [
     tickets_certs: "CPCS 360° Excavator (A59), CPCS Telehandler (A17), LGV C",
     assigned_machine_ids: ["KPH-06", "KPH-08", "KPH-L02"],
     primary_site: "Glenrothes Drainage",
+    client_email: "drainage@glenrothescivils.co.uk",
     active: true,
   },
 ] as const;

@@ -79,6 +79,7 @@ function mapDriver(db: SqliteDb, row: Record<string, unknown>): Driver {
     name: String(row.name),
     tickets_certs: String(row.tickets_certs ?? ""),
     primary_site: String(row.primary_site ?? ""),
+    client_email: row.client_email ? String(row.client_email) : null,
     active: asBool(row.active),
     created_at: String(row.created_at),
     assigned_machine_ids: assigned.map((item) => item.machine_id),
@@ -102,6 +103,11 @@ function mapCheck(row: Record<string, unknown>): PrestartCheck {
     machine_vehicle_class: row.machine_vehicle_class
       ? (String(row.machine_vehicle_class) as VehicleClass)
       : undefined,
+    machine_make_model: row.machine_make_model
+      ? String(row.machine_make_model)
+      : undefined,
+    machine_registration:
+      row.machine_registration == null ? null : String(row.machine_registration),
   };
 }
 
@@ -201,6 +207,7 @@ function migrate(db: SqliteDb) {
       name TEXT NOT NULL,
       tickets_certs TEXT NOT NULL DEFAULT '',
       primary_site TEXT NOT NULL DEFAULT '',
+      client_email TEXT,
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
     );
@@ -303,6 +310,18 @@ function migrate(db: SqliteDb) {
     CREATE INDEX IF NOT EXISTS idx_jobs_machine ON job_cost_log(machine_id);
   `);
   ensureMachineColumns(db);
+  ensureDriverColumns(db);
+}
+
+function ensureDriverColumns(db: SqliteDb) {
+  const columns = new Set(
+    (db.prepare("PRAGMA table_info(drivers)").all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  );
+  if (!columns.has("client_email")) {
+    db.exec("ALTER TABLE drivers ADD COLUMN client_email TEXT");
+  }
 }
 
 function ensureMachineColumns(db: SqliteDb) {
@@ -355,8 +374,8 @@ function seedIfEmpty(db: SqliteDb) {
     )
   `);
   const insertDriver = db.prepare(`
-    INSERT INTO drivers (id, name, tickets_certs, primary_site, active, created_at)
-    VALUES (@id, @name, @tickets_certs, @primary_site, @active, @created_at)
+    INSERT INTO drivers (id, name, tickets_certs, primary_site, client_email, active, created_at)
+    VALUES (@id, @name, @tickets_certs, @primary_site, @client_email, @active, @created_at)
   `);
   const insertAssign = db.prepare(
     "INSERT INTO driver_machines (driver_id, machine_id) VALUES (?, ?)",
@@ -417,6 +436,7 @@ function seedIfEmpty(db: SqliteDb) {
         name: driver.name,
         tickets_certs: driver.tickets_certs,
         primary_site: driver.primary_site,
+        client_email: driver.client_email,
         active: driver.active ? 1 : 0,
         created_at: stamp,
       });
@@ -588,6 +608,13 @@ function ensureFleetExtensions(db: SqliteDb) {
       const machine = db.prepare("SELECT id FROM machines WHERE id = ?").get(machineId);
       if (machine) assign.run(driver.id, machineId);
     }
+    if (driver.client_email) {
+      db.prepare(
+        `UPDATE drivers
+         SET client_email = ?
+         WHERE id = ? AND (client_email IS NULL OR TRIM(client_email) = '')`,
+      ).run(driver.client_email, driver.id);
+    }
   }
 }
 
@@ -749,36 +776,54 @@ export function createDriver(input: {
   name: string;
   tickets_certs: string;
   primary_site: string;
+  client_email?: string | null;
   assigned_machine_ids?: string[];
 }): Driver {
   const db = getDb();
   const id = nextPrefixedId(db, "drivers", "DRV-", 2);
   db.prepare(
-    `INSERT INTO drivers (id, name, tickets_certs, primary_site, active, created_at)
-     VALUES (?, ?, ?, ?, 1, ?)`,
-  ).run(id, input.name, input.tickets_certs, input.primary_site, nowIso());
+    `INSERT INTO drivers (id, name, tickets_certs, primary_site, client_email, active, created_at)
+     VALUES (?, ?, ?, ?, ?, 1, ?)`,
+  ).run(
+    id,
+    input.name,
+    input.tickets_certs,
+    input.primary_site,
+    normalizeEmail(input.client_email),
+    nowIso(),
+  );
   setDriverMachines(id, input.assigned_machine_ids ?? []);
   return getDriver(id)!;
 }
 
 export function updateDriver(
   id: string,
-  patch: Partial<Pick<Driver, "name" | "tickets_certs" | "primary_site" | "active">>,
+  patch: Partial<
+    Pick<Driver, "name" | "tickets_certs" | "primary_site" | "client_email" | "active">
+  >,
 ): Driver | null {
   const current = getDriver(id);
   if (!current) return null;
   getDb()
     .prepare(
-      `UPDATE drivers SET name = ?, tickets_certs = ?, primary_site = ?, active = ? WHERE id = ?`,
+      `UPDATE drivers SET name = ?, tickets_certs = ?, primary_site = ?, client_email = ?, active = ? WHERE id = ?`,
     )
     .run(
       patch.name ?? current.name,
       patch.tickets_certs ?? current.tickets_certs,
       patch.primary_site ?? current.primary_site,
+      patch.client_email !== undefined
+        ? normalizeEmail(patch.client_email)
+        : current.client_email,
       (patch.active ?? current.active) ? 1 : 0,
       id,
     );
   return getDriver(id);
+}
+
+function normalizeEmail(value: string | null | undefined): string | null {
+  const email = String(value ?? "").trim();
+  return email ? email : null;
 }
 
 export function setDriverMachines(driverId: string, machineIds: string[]): Driver | null {
@@ -823,7 +868,9 @@ export function listChecks(limit = 50): PrestartCheck[] {
   const rows = getDb()
     .prepare(
       `SELECT c.*, m.name AS machine_name, m.category AS machine_category,
-              m.vehicle_class AS machine_vehicle_class
+              m.vehicle_class AS machine_vehicle_class,
+              m.make_model AS machine_make_model,
+              m.registration AS machine_registration
        FROM prestart_checks c
        JOIN machines m ON m.id = c.machine_id
        ORDER BY c.date_time DESC
@@ -837,7 +884,9 @@ export function getCheck(id: string): PrestartCheckDetail | null {
   const row = getDb()
     .prepare(
       `SELECT c.*, m.name AS machine_name, m.category AS machine_category,
-              m.vehicle_class AS machine_vehicle_class
+              m.vehicle_class AS machine_vehicle_class,
+              m.make_model AS machine_make_model,
+              m.registration AS machine_registration
        FROM prestart_checks c
        JOIN machines m ON m.id = c.machine_id
        WHERE c.id = ?`,

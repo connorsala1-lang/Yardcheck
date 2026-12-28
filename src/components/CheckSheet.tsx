@@ -1,13 +1,11 @@
 "use client";
 
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { LockedCheckSheet } from "@/components/LockedCheckSheet";
 import { PhotoLightbox, PhotoThumb } from "@/components/PhotoLightbox";
 import { ClassBadge } from "@/components/ClassBadge";
-import { StatusBadge } from "@/components/StatusBadge";
 import { api, uploadPhoto } from "@/lib/api";
-import { formatDateTime, meterLabel, meterReading } from "@/lib/format";
+import { meterLabel, meterReading } from "@/lib/format";
 import type {
   CheckItemMaster,
   CheckResult,
@@ -58,7 +56,6 @@ export function CheckSheet({
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState<PrestartCheckDetail | null>(null);
   const [lightbox, setLightbox] = useState<string | null>(null);
-  const router = useRouter();
 
   useEffect(() => {
     Promise.all([
@@ -180,7 +177,6 @@ export function CheckSheet({
         }),
       });
       setSubmitted(data.check);
-      router.replace(`/checks/${data.check.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not submit check");
     } finally {
@@ -190,78 +186,12 @@ export function CheckSheet({
 
   if (submitted) {
     return (
-      <div className="space-y-4">
-        <div className="yard-card p-5">
-          <p className="text-sm font-bold uppercase tracking-wide text-[var(--ink-soft)]">
-            Submitted tick sheet
-          </p>
-          <h1 className="display text-4xl mt-1">
-            {submitted.machine_id} · {submitted.id}
-          </h1>
-          <div className="mt-3 flex flex-wrap gap-2 items-center">
-            <StatusBadge value={submitted.overall_status} />
-            <span className="text-sm text-[var(--ink-soft)]">
-              {submitted.operator_name} · {formatDateTime(submitted.date_time)} ·{" "}
-              {meterReading(
-                submitted.machine_vehicle_class,
-                submitted.engine_hours,
-                submitted.engine_hours,
-              )}
-            </span>
-          </div>
-          {submitted.notes && <p className="mt-3">{submitted.notes}</p>}
-        </div>
-        <div className="space-y-3">
-          {submitted.items.map((item) => (
-            <article key={item.id} className="yard-card p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="text-xs font-bold text-[var(--ink-soft)]">
-                    Item {item.item_order}
-                  </div>
-                  <h2 className="text-lg font-bold leading-snug">{item.check_item}</h2>
-                </div>
-                <StatusBadge value={item.result} />
-              </div>
-              {item.result === "Orange" && item.orange_note && (
-                <p className="mt-3 rounded-xl bg-[var(--orange-bg)] p-3 text-[var(--orange)]">
-                  Watchlist: {item.orange_note}
-                </p>
-              )}
-              {item.result === "Red" && (
-                <div className="mt-3 rounded-xl bg-[var(--red-bg)] p-3 text-[var(--red)]">
-                  <div className="font-bold">{item.red_severity}</div>
-                  <p>{item.red_description}</p>
-                </div>
-              )}
-              {item.photo_url && (item.result === "Red" || item.result === "Orange") && (
-                <div className="mt-3">
-                  <PhotoThumb src={item.photo_url} onOpen={setLightbox} />
-                </div>
-              )}
-            </article>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <Link
-            href={operatorMode ? "/operator" : "/checks"}
-            className="yard-btn yard-btn-dark"
-          >
-            {operatorMode ? "Back to my machines" : "Check history"}
-          </Link>
-          <button
-            type="button"
-            className="yard-btn yard-btn-ghost"
-            onClick={() => {
-              setSubmitted(null);
-              setNotes("");
-            }}
-          >
-            Start another check
-          </button>
-        </div>
-        <PhotoLightbox src={lightbox} onClose={() => setLightbox(null)} />
-      </div>
+      <LockedCheckSheet
+        check={submitted}
+        driver={selectedDriver}
+        machine={selectedMachine}
+        operatorMode={operatorMode}
+      />
     );
   }
 

@@ -12,6 +12,7 @@ export default function DriverDetailPage() {
   const [driver, setDriver] = useState<Driver | null>(null);
   const [machines, setMachines] = useState<Machine[]>([]);
   const [assigned, setAssigned] = useState<string[]>([]);
+  const [clientEmail, setClientEmail] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
 
@@ -23,6 +24,7 @@ export default function DriverDetailPage() {
       .then(([driverData, machineData]) => {
         setDriver(driverData.driver);
         setAssigned(driverData.driver.assigned_machine_ids);
+        setClientEmail(driverData.driver.client_email ?? "");
         setMachines(machineData.machines);
       })
       .catch((err: Error) => setError(err.message));
@@ -40,6 +42,22 @@ export default function DriverDetailPage() {
       setSaved("Machine assignments saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save assignments");
+    }
+  }
+
+  async function saveClientEmail() {
+    setError("");
+    setSaved("");
+    try {
+      const data = await api<{ driver: Driver }>(`/api/drivers/${params.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ client_email: clientEmail }),
+      });
+      setDriver(data.driver);
+      setClientEmail(data.driver.client_email ?? "");
+      setSaved("Saved client / site agent email updated.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save client email");
     }
   }
 
@@ -61,6 +79,22 @@ export default function DriverDetailPage() {
         <p className="mt-1">{driver.tickets_certs}</p>
         <p className="font-semibold">{driver.primary_site}</p>
       </div>
+
+      <section className="yard-card p-4 space-y-3">
+        <h2 className="display text-3xl">Saved client / site agent email</h2>
+        <input
+          className="yard-input"
+          type="email"
+          value={clientEmail}
+          onChange={(event) => setClientEmail(event.target.value)}
+          placeholder="siteagent@example.co.uk"
+        />
+        <button type="button" className="yard-btn yard-btn-primary" onClick={saveClientEmail}>
+          Save client email
+        </button>
+        {error && <p className="font-bold text-[var(--red)]">{error}</p>}
+        {saved && <p className="font-bold text-[var(--green)]">{saved}</p>}
+      </section>
 
       <section className="yard-card p-4 space-y-2">
         <h2 className="display text-3xl">Assigned machines</h2>

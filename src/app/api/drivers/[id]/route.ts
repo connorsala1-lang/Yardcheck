@@ -26,6 +26,10 @@ export async function PATCH(
       body.tickets_certs != null ? String(body.tickets_certs).trim() : undefined,
     primary_site:
       body.primary_site != null ? String(body.primary_site).trim() : undefined,
+    client_email:
+      body.client_email !== undefined
+        ? String(body.client_email ?? "").trim() || null
+        : undefined,
     active: body.active != null ? Boolean(body.active) : undefined,
   });
   if (!driver) return jsonError("Driver not found", 404);

@@ -68,6 +68,7 @@ export interface Driver {
   name: string;
   tickets_certs: string;
   primary_site: string;
+  client_email: string | null;
   active: boolean;
   created_at: string;
   assigned_machine_ids: string[];
@@ -108,6 +109,8 @@ export interface PrestartCheck {
   machine_name?: string;
   machine_category?: string;
   machine_vehicle_class?: VehicleClass;
+  machine_make_model?: string;
+  machine_registration?: string | null;
 }
 
 export interface PrestartCheckDetail extends PrestartCheck {
