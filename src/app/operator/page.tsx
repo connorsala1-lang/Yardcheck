@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ClassBadge } from "@/components/ClassBadge";
-import { StatusBadge } from "@/components/StatusBadge";
 import { api } from "@/lib/api";
 import { meterReading } from "@/lib/format";
 import type { Driver, Machine } from "@/lib/types";
@@ -50,24 +49,21 @@ export default function OperatorPage() {
           <h2 className="display text-3xl">Your vehicles</h2>
           {assigned.map((machine) => (
             <article key={machine.id} className="yard-card p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="display text-3xl">{machine.id}</div>
-                    <ClassBadge value={machine.vehicle_class} />
-                  </div>
-                  <div className="font-bold">{machine.name}</div>
-                  <div className="text-sm text-[var(--ink-soft)]">
-                    {machine.registration ? `${machine.registration} · ` : ""}
-                    {machine.category} ·{" "}
-                    {meterReading(
-                      machine.vehicle_class,
-                      machine.current_hours,
-                      machine.current_mileage,
-                    )}
-                  </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="display text-3xl">{machine.id}</div>
+                  <ClassBadge value={machine.vehicle_class} />
                 </div>
-                <StatusBadge value={machine.status} />
+                <div className="font-bold">{machine.name}</div>
+                <div className="text-sm text-[var(--ink-soft)]">
+                  {machine.registration ? `${machine.registration} · ` : ""}
+                  {machine.category} ·{" "}
+                  {meterReading(
+                    machine.vehicle_class,
+                    machine.current_hours,
+                    machine.current_mileage,
+                  )}
+                </div>
               </div>
               <Link
                 href={`/operator/check/${machine.id}`}
