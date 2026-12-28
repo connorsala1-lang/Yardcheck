@@ -10,6 +10,7 @@ export const SEED_MACHINES = [
     next_service_hours: 5000,
     loler_due_date: "2027-03-18",
     puwer_due_date: "2027-02-12",
+    service_due_date: "2027-02-20",
     status: "In service",
   },
   {
@@ -23,6 +24,7 @@ export const SEED_MACHINES = [
     next_service_hours: 3250,
     loler_due_date: null,
     puwer_due_date: "2027-01-09",
+    service_due_date: "2027-01-16",
     status: "In service",
   },
   {
@@ -36,6 +38,7 @@ export const SEED_MACHINES = [
     next_service_hours: 5500,
     loler_due_date: "2027-01-06",
     puwer_due_date: "2027-01-20",
+    service_due_date: "2027-01-22",
     status: "In service",
   },
   {
@@ -49,6 +52,7 @@ export const SEED_MACHINES = [
     next_service_hours: 2000,
     loler_due_date: null,
     puwer_due_date: "2026-12-20",
+    service_due_date: "2027-01-28",
     status: "In service",
   },
   {
@@ -62,6 +66,7 @@ export const SEED_MACHINES = [
     next_service_hours: 2500,
     loler_due_date: "2026-12-22",
     puwer_due_date: "2027-04-02",
+    service_due_date: "2027-03-01",
     status: "Stopped",
   },
   {
@@ -75,6 +80,7 @@ export const SEED_MACHINES = [
     next_service_hours: 4000,
     loler_due_date: "2027-06-11",
     puwer_due_date: "2027-05-30",
+    service_due_date: "2027-01-08",
     status: "In service",
   },
   {
@@ -88,6 +94,7 @@ export const SEED_MACHINES = [
     next_service_hours: 2750,
     loler_due_date: null,
     puwer_due_date: "2027-01-18",
+    service_due_date: "2027-01-05",
     status: "In service",
   },
   {
@@ -101,6 +108,7 @@ export const SEED_MACHINES = [
     next_service_hours: 6250,
     loler_due_date: "2027-02-04",
     puwer_due_date: "2027-03-15",
+    service_due_date: "2027-02-18",
     status: "In service",
   },
 ] as const;
@@ -121,8 +129,9 @@ export const SEED_ROAD_VEHICLES = [
     loler_due_date: null,
     puwer_due_date: null,
     mot_due_date: "2027-03-12",
-    service_due_date: "2027-02-01",
+    service_due_date: "2027-01-10",
     pmi_due_date: "2027-01-15",
+    pmi_6wk_due_date: "2027-01-15",
     status: "In service",
   },
   {
@@ -139,9 +148,10 @@ export const SEED_ROAD_VEHICLES = [
     current_mileage: 41220,
     loler_due_date: null,
     puwer_due_date: null,
-    mot_due_date: "2027-01-08",
+    mot_due_date: "2026-12-24",
     service_due_date: "2027-01-20",
     pmi_due_date: "2027-01-04",
+    pmi_6wk_due_date: "2027-01-04",
     status: "In service",
   },
   {
@@ -161,6 +171,7 @@ export const SEED_ROAD_VEHICLES = [
     mot_due_date: "2026-12-18",
     service_due_date: "2027-02-14",
     pmi_due_date: "2027-01-10",
+    pmi_6wk_due_date: "2027-01-10",
     status: "In service",
   },
   {
@@ -179,7 +190,8 @@ export const SEED_ROAD_VEHICLES = [
     puwer_due_date: null,
     mot_due_date: "2027-04-02",
     service_due_date: "2027-01-22",
-    pmi_due_date: "2026-12-30",
+    pmi_due_date: "2027-01-03",
+    pmi_6wk_due_date: "2027-01-03",
     status: "In service",
   },
 ] as const;

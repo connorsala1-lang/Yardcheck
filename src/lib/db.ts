@@ -16,6 +16,8 @@ import {
   type CheckItemResult,
   type CheckSubmitPayload,
   type ComplianceAlert,
+  type CustomCheckItem,
+  type CustomCheckScope,
   type DashboardStats,
   type Defect,
   type Driver,
@@ -26,6 +28,7 @@ import {
   type PrestartCheckDetail,
   type VehicleClass,
 } from "./types";
+import { customScopeForMachine } from "./fleet";
 
 type SqliteDb = Database.Database;
 
@@ -61,7 +64,14 @@ function mapMachine(row: Record<string, unknown>): Machine {
     puwer_due_date: (row.puwer_due_date as string | null) ?? null,
     mot_due_date: (row.mot_due_date as string | null) ?? null,
     service_due_date: (row.service_due_date as string | null) ?? null,
-    pmi_due_date: (row.pmi_due_date as string | null) ?? null,
+    pmi_due_date:
+      ((row.pmi_6wk_due_date as string | null) ??
+        (row.pmi_due_date as string | null)) ??
+      null,
+    pmi_6wk_due_date:
+      ((row.pmi_6wk_due_date as string | null) ??
+        (row.pmi_due_date as string | null)) ??
+      null,
     status: row.status as Machine["status"],
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
@@ -199,7 +209,8 @@ function migrate(db: SqliteDb) {
       current_mileage REAL,
       mot_due_date TEXT,
       service_due_date TEXT,
-      pmi_due_date TEXT
+      pmi_due_date TEXT,
+      pmi_6wk_due_date TEXT
     );
 
     CREATE TABLE IF NOT EXISTS drivers (
@@ -304,6 +315,16 @@ function migrate(db: SqliteDb) {
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS custom_check_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scope_type TEXT NOT NULL,
+      scope_value TEXT NOT NULL,
+      label TEXT NOT NULL,
+      category_group TEXT NOT NULL DEFAULT 'Office Custom Checks',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_checks_machine ON prestart_checks(machine_id);
     CREATE INDEX IF NOT EXISTS idx_checks_time ON prestart_checks(date_time);
     CREATE INDEX IF NOT EXISTS idx_defects_status ON defects(status, rating);
@@ -337,12 +358,20 @@ function ensureMachineColumns(db: SqliteDb) {
     ["mot_due_date", "TEXT"],
     ["service_due_date", "TEXT"],
     ["pmi_due_date", "TEXT"],
+    ["pmi_6wk_due_date", "TEXT"],
   ];
   for (const [name, ddl] of additions) {
     if (!columns.has(name)) {
       db.exec(`ALTER TABLE machines ADD COLUMN ${name} ${ddl}`);
     }
   }
+  db.exec(`
+    UPDATE machines
+    SET pmi_6wk_due_date = pmi_due_date
+    WHERE (pmi_6wk_due_date IS NULL OR TRIM(pmi_6wk_due_date) = '')
+      AND pmi_due_date IS NOT NULL
+      AND TRIM(pmi_due_date) != ''
+  `);
 }
 
 function machineCount(db: SqliteDb): number {
@@ -356,21 +385,21 @@ function seedIfEmpty(db: SqliteDb) {
   const insertMachine = db.prepare(`
     INSERT INTO machines (
       id, name, vehicle_class, category, make_model, serial_no, current_hours, last_service_hours,
-      next_service_hours, loler_due_date, puwer_due_date, status, created_at, updated_at
+      next_service_hours, loler_due_date, puwer_due_date, service_due_date, status, created_at, updated_at
     ) VALUES (@id, @name, @vehicle_class, @category, @make_model, @serial_no, @current_hours, @last_service_hours,
-      @next_service_hours, @loler_due_date, @puwer_due_date, @status, @created_at, @updated_at)
+      @next_service_hours, @loler_due_date, @puwer_due_date, @service_due_date, @status, @created_at, @updated_at)
   `);
   const insertRoadVehicle = db.prepare(`
     INSERT INTO machines (
       id, name, vehicle_class, category, make_model, serial_no, registration,
       current_hours, last_service_hours, next_service_hours, current_mileage,
       loler_due_date, puwer_due_date, mot_due_date, service_due_date, pmi_due_date,
-      status, created_at, updated_at
+      pmi_6wk_due_date, status, created_at, updated_at
     ) VALUES (
       @id, @name, @vehicle_class, @category, @make_model, @serial_no, @registration,
       @current_hours, @last_service_hours, @next_service_hours, @current_mileage,
       @loler_due_date, @puwer_due_date, @mot_due_date, @service_due_date, @pmi_due_date,
-      @status, @created_at, @updated_at
+      @pmi_6wk_due_date, @status, @created_at, @updated_at
     )
   `);
   const insertDriver = db.prepare(`
@@ -582,12 +611,12 @@ function ensureFleetExtensions(db: SqliteDb) {
       id, name, vehicle_class, category, make_model, serial_no, registration,
       current_hours, last_service_hours, next_service_hours, current_mileage,
       loler_due_date, puwer_due_date, mot_due_date, service_due_date, pmi_due_date,
-      status, created_at, updated_at
+      pmi_6wk_due_date, status, created_at, updated_at
     ) VALUES (
       @id, @name, @vehicle_class, @category, @make_model, @serial_no, @registration,
       @current_hours, @last_service_hours, @next_service_hours, @current_mileage,
       @loler_due_date, @puwer_due_date, @mot_due_date, @service_due_date, @pmi_due_date,
-      @status, @created_at, @updated_at
+      @pmi_6wk_due_date, @status, @created_at, @updated_at
     )
   `);
   for (const vehicle of SEED_ROAD_VEHICLES) {
@@ -670,8 +699,8 @@ export function createMachine(input: Omit<Machine, "created_at" | "updated_at">)
       `INSERT INTO machines (
         id, name, vehicle_class, category, make_model, serial_no, registration, current_hours, last_service_hours,
         next_service_hours, current_mileage, loler_due_date, puwer_due_date, mot_due_date,
-        service_due_date, pmi_due_date, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        service_due_date, pmi_due_date, pmi_6wk_due_date, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.id,
@@ -689,7 +718,8 @@ export function createMachine(input: Omit<Machine, "created_at" | "updated_at">)
       input.puwer_due_date,
       input.mot_due_date,
       input.service_due_date,
-      input.pmi_due_date,
+      input.pmi_6wk_due_date ?? input.pmi_due_date,
+      input.pmi_6wk_due_date ?? input.pmi_due_date,
       input.status,
       stamp,
       stamp,
@@ -703,14 +733,19 @@ export function updateMachine(
 ): Machine | null {
   const current = getMachine(id);
   if (!current) return null;
-  const next = { ...current, ...patch, updated_at: nowIso() };
+  const next = { ...current, updated_at: nowIso() };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined) {
+      (next as Record<string, unknown>)[key] = value;
+    }
+  }
   getDb()
     .prepare(
       `UPDATE machines SET
         name = ?, vehicle_class = ?, category = ?, make_model = ?, serial_no = ?, registration = ?,
         current_hours = ?, last_service_hours = ?, next_service_hours = ?, current_mileage = ?,
         loler_due_date = ?, puwer_due_date = ?, mot_due_date = ?, service_due_date = ?,
-        pmi_due_date = ?, status = ?, updated_at = ?
+        pmi_due_date = ?, pmi_6wk_due_date = ?, status = ?, updated_at = ?
       WHERE id = ?`,
     )
     .run(
@@ -728,7 +763,8 @@ export function updateMachine(
       next.puwer_due_date,
       next.mot_due_date,
       next.service_due_date,
-      next.pmi_due_date,
+      next.pmi_6wk_due_date ?? next.pmi_due_date,
+      next.pmi_6wk_due_date ?? next.pmi_due_date,
       next.status,
       next.updated_at,
       id,
@@ -864,6 +900,113 @@ export function listCheckItems(category?: string): CheckItemMaster[] {
   }));
 }
 
+function mapCustomCheckItem(row: Record<string, unknown>): CustomCheckItem {
+  return {
+    id: Number(row.id),
+    scope_type: row.scope_type as CustomCheckScope,
+    scope_value: String(row.scope_value),
+    label: String(row.label),
+    category_group: String(row.category_group || "Office Custom Checks"),
+    active: asBool(row.active),
+    created_at: String(row.created_at),
+  };
+}
+
+export function listCustomCheckItems(includeInactive = false): CustomCheckItem[] {
+  const rows = (
+    includeInactive
+      ? getDb()
+          .prepare("SELECT * FROM custom_check_items ORDER BY id DESC")
+          .all()
+      : getDb()
+          .prepare("SELECT * FROM custom_check_items WHERE active = 1 ORDER BY id DESC")
+          .all()
+  ) as Record<string, unknown>[];
+  return rows.map(mapCustomCheckItem);
+}
+
+export function getCustomCheckItem(id: number): CustomCheckItem | null {
+  const row = getDb()
+    .prepare("SELECT * FROM custom_check_items WHERE id = ?")
+    .get(id) as Record<string, unknown> | undefined;
+  return row ? mapCustomCheckItem(row) : null;
+}
+
+export function createCustomCheckItem(input: {
+  scope_type: CustomCheckScope;
+  scope_value: string;
+  label: string;
+  category_group?: string;
+  active?: boolean;
+}): CustomCheckItem {
+  const info = getDb()
+    .prepare(
+      `INSERT INTO custom_check_items (
+        scope_type, scope_value, label, category_group, active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.scope_type,
+      input.scope_value,
+      input.label,
+      input.category_group?.trim() || "Office Custom Checks",
+      input.active === false ? 0 : 1,
+      nowIso(),
+    );
+  return getCustomCheckItem(Number(info.lastInsertRowid))!;
+}
+
+export function updateCustomCheckItem(
+  id: number,
+  patch: Partial<Pick<CustomCheckItem, "label" | "category_group" | "active" | "scope_type" | "scope_value">>,
+): CustomCheckItem | null {
+  const current = getCustomCheckItem(id);
+  if (!current) return null;
+  getDb()
+    .prepare(
+      `UPDATE custom_check_items
+       SET scope_type = ?, scope_value = ?, label = ?, category_group = ?, active = ?
+       WHERE id = ?`,
+    )
+    .run(
+      patch.scope_type ?? current.scope_type,
+      patch.scope_value ?? current.scope_value,
+      patch.label ?? current.label,
+      patch.category_group ?? current.category_group,
+      (patch.active ?? current.active) ? 1 : 0,
+      id,
+    );
+  return getCustomCheckItem(id);
+}
+
+export function deleteCustomCheckItem(id: number): boolean {
+  const result = getDb().prepare("DELETE FROM custom_check_items WHERE id = ?").run(id);
+  return result.changes > 0;
+}
+
+export function listSheetItems(machine: Machine): CheckItemMaster[] {
+  const master = listCheckItems(machine.category);
+  const scope = customScopeForMachine(machine);
+  const custom = listCustomCheckItems(false).filter(
+    (item) =>
+      (item.scope_type === "category" && item.scope_value === scope) ||
+      (item.scope_type === "machine" && item.scope_value === machine.id),
+  );
+  const customItems: CheckItemMaster[] = custom
+    .slice()
+    .reverse()
+    .map((item) => ({
+      id: item.id,
+      category: machine.category,
+      item_order: 10000 + item.id,
+      check_item: item.label,
+      critical_stop_work: false,
+      custom: true,
+      category_group: item.category_group,
+    }));
+  return [...master, ...customItems];
+}
+
 export function listChecks(limit = 50): PrestartCheck[] {
   const rows = getDb()
     .prepare(
@@ -919,7 +1062,7 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
         : "Engine hours must be a valid number",
     );
   }
-  const master = listCheckItems(machine.category);
+  const master = listSheetItems(machine);
   if (payload.items.length !== master.length) {
     throw new Error("Every check item on this machine's sheet must be answered");
   }
@@ -1003,7 +1146,7 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
           : answer.photo_url?.trim() || null;
       const info = insertResult.run(
         checkId,
-        item.id,
+        item.custom ? null : item.id,
         item.item_order,
         item.check_item,
         answer.result,
@@ -1275,6 +1418,23 @@ export function listComplianceAlerts(): ComplianceAlert[] {
       }
     }
     if (machine.vehicle_class === "Plant") {
+      if (machine.service_due_date) {
+        const days = daysUntil(machine.service_due_date, today);
+        const bucket = dateBucket(days);
+        if (bucket) {
+          alerts.push({
+            machine_id: machine.id,
+            machine_name: machine.name,
+            kind: "SERVICE",
+            bucket,
+            due_label: machine.service_due_date,
+            detail:
+              days < 0
+                ? `Service overdue by ${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"}`
+                : `Service due in ${days} day${days === 1 ? "" : "s"}`,
+          });
+        }
+      }
       const remaining = machine.next_service_hours - machine.current_hours;
       const bucket = hoursBucket(remaining);
       if (bucket) {
@@ -1294,7 +1454,11 @@ export function listComplianceAlerts(): ComplianceAlert[] {
       const dateAlerts: { kind: ComplianceAlert["kind"]; date: string | null; label: string }[] = [
         { kind: "MOT", date: machine.mot_due_date, label: "MOT" },
         { kind: "SERVICE", date: machine.service_due_date, label: "Service" },
-        { kind: "PMI", date: machine.pmi_due_date, label: "6-weekly PMI" },
+        {
+          kind: "PMI",
+          date: machine.vehicle_class === "Lorry" ? machine.pmi_6wk_due_date ?? machine.pmi_due_date : null,
+          label: "6-weekly PMI",
+        },
       ];
       for (const item of dateAlerts) {
         if (!item.date) continue;

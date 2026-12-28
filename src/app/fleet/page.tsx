@@ -1,16 +1,14 @@
 "use client";
 
-import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
+import { FleetComplianceBoard } from "@/components/FleetComplianceBoard";
 import { QrStickerModal } from "@/components/QrStickerModal";
-import { ClassBadge } from "@/components/ClassBadge";
-import { StatusBadge } from "@/components/StatusBadge";
 import { api } from "@/lib/api";
-import { formatDate, hours, meterReading } from "@/lib/format";
 import {
   PLANT_CATEGORIES,
   VEHICLE_CLASSES,
   isRoadVehicle,
+  type Driver,
   type Machine,
   type MachineCategory,
   type VehicleClass,
@@ -33,11 +31,13 @@ const emptyForm = {
   mot_due_date: "",
   service_due_date: "",
   pmi_due_date: "",
+  pmi_6wk_due_date: "",
   status: "In service",
 };
 
 export default function FleetPage() {
   const [machines, setMachines] = useState<Machine[]>([]);
+  const [drivers, setDrivers] = useState<Driver[]>([]);
   const [error, setError] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState<Machine | null>(null);
@@ -45,8 +45,12 @@ export default function FleetPage() {
   const [qrMachine, setQrMachine] = useState<Machine | null>(null);
 
   async function load() {
-    const data = await api<{ machines: Machine[] }>("/api/machines");
-    setMachines(data.machines);
+    const [machineData, driverData] = await Promise.all([
+      api<{ machines: Machine[] }>("/api/machines"),
+      api<{ drivers: Driver[] }>("/api/drivers"),
+    ]);
+    setMachines(machineData.machines);
+    setDrivers(driverData.drivers);
   }
 
   useEffect(() => {
@@ -72,6 +76,7 @@ export default function FleetPage() {
       mot_due_date: machine.mot_due_date ?? "",
       service_due_date: machine.service_due_date ?? "",
       pmi_due_date: machine.pmi_due_date ?? "",
+      pmi_6wk_due_date: machine.pmi_6wk_due_date ?? machine.pmi_due_date ?? "",
       status: machine.status,
     });
     setOpen(true);
@@ -90,7 +95,8 @@ export default function FleetPage() {
       puwer_due_date: form.puwer_due_date || null,
       mot_due_date: form.mot_due_date || null,
       service_due_date: form.service_due_date || null,
-      pmi_due_date: form.pmi_due_date || null,
+      pmi_due_date: form.pmi_6wk_due_date || form.pmi_due_date || null,
+      pmi_6wk_due_date: form.pmi_6wk_due_date || form.pmi_due_date || null,
       registration: form.registration || null,
     };
     try {
@@ -136,72 +142,18 @@ export default function FleetPage() {
         </button>
       </div>
       {error && <p className="font-bold text-[var(--red)]">{error}</p>}
-      <div className="grid gap-3">
-        {machines.map((machine) => (
-          <article key={machine.id} className="yard-card p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="display text-3xl">{machine.id}</div>
-                  <ClassBadge value={machine.vehicle_class} />
-                </div>
-                <div className="font-bold">
-                  {machine.name} · {machine.make_model}
-                  {machine.registration ? ` · ${machine.registration}` : ""}
-                </div>
-                <div className="text-sm text-[var(--ink-soft)]">
-                  {machine.category} ·{" "}
-                  {meterReading(
-                    machine.vehicle_class,
-                    machine.current_hours,
-                    machine.current_mileage,
-                  )}
-                  {machine.vehicle_class === "Plant"
-                    ? ` · next service ${hours(machine.next_service_hours)}`
-                    : ""}
-                </div>
-                <div className="text-sm text-[var(--ink-soft)]">
-                  {machine.vehicle_class === "Plant" ? (
-                    <>
-                      LOLER {formatDate(machine.loler_due_date)} · PUWER{" "}
-                      {formatDate(machine.puwer_due_date)}
-                    </>
-                  ) : (
-                    <>
-                      MOT {formatDate(machine.mot_due_date)} · Service{" "}
-                      {formatDate(machine.service_due_date)} · 6-weekly PMI{" "}
-                      {formatDate(machine.pmi_due_date)}
-                    </>
-                  )}
-                </div>
-              </div>
-              <StatusBadge value={machine.status} />
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Link href={`/check/${machine.id}`} className="yard-btn yard-btn-primary !min-h-10">
-                Open check
-              </Link>
-              <Link href={`/fleet/${machine.id}`} className="yard-btn yard-btn-ghost !min-h-10">
-                Details
-              </Link>
-              <button
-                type="button"
-                className="yard-btn yard-btn-ghost !min-h-10"
-                onClick={() => startEdit(machine)}
-              >
-                Edit
-              </button>
-              <button
-                type="button"
-                className="yard-btn yard-btn-dark !min-h-10"
-                onClick={() => setQrMachine(machine)}
-              >
-                Print QR Cab Sticker
-              </button>
-            </div>
-          </article>
-        ))}
-      </div>
+      <FleetComplianceBoard
+        machines={machines}
+        drivers={drivers}
+        heading="Machines on the yard"
+        onMachineUpdated={(machine) =>
+          setMachines((current) =>
+            current.map((item) => (item.id === machine.id ? machine : item)),
+          )
+        }
+        onEdit={startEdit}
+        onQr={setQrMachine}
+      />
 
       {open && (
         <div className="fixed inset-0 z-50 bg-black/60 p-4 overflow-y-auto">
@@ -304,15 +256,19 @@ export default function FleetPage() {
                     }
                   />
                 </label>
-                <label className="block text-sm font-bold">
-                  6-weekly PMI due
-                  <input
-                    type="date"
-                    className="yard-input mt-1"
-                    value={form.pmi_due_date}
-                    onChange={(event) => setForm({ ...form, pmi_due_date: event.target.value })}
-                  />
-                </label>
+                {form.vehicle_class === "Lorry" && (
+                  <label className="block text-sm font-bold">
+                    6-weekly PMI due
+                    <input
+                      type="date"
+                      className="yard-input mt-1"
+                      value={form.pmi_6wk_due_date}
+                      onChange={(event) =>
+                        setForm({ ...form, pmi_6wk_due_date: event.target.value })
+                      }
+                    />
+                  </label>
+                )}
               </>
             ) : (
               <>
@@ -338,6 +294,17 @@ export default function FleetPage() {
                     setForm({ ...form, next_service_hours: event.target.value })
                   }
                 />
+                <label className="block text-sm font-bold">
+                  Service due
+                  <input
+                    type="date"
+                    className="yard-input mt-1"
+                    value={form.service_due_date}
+                    onChange={(event) =>
+                      setForm({ ...form, service_due_date: event.target.value })
+                    }
+                  />
+                </label>
                 <label className="block text-sm font-bold">
                   LOLER due
                   <input

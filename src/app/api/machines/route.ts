@@ -48,7 +48,16 @@ export async function POST(request: Request) {
       puwer_due_date: body.puwer_due_date ? String(body.puwer_due_date) : null,
       mot_due_date: body.mot_due_date ? String(body.mot_due_date) : null,
       service_due_date: body.service_due_date ? String(body.service_due_date) : null,
-      pmi_due_date: body.pmi_due_date ? String(body.pmi_due_date) : null,
+      pmi_due_date: body.pmi_6wk_due_date
+        ? String(body.pmi_6wk_due_date)
+        : body.pmi_due_date
+          ? String(body.pmi_due_date)
+          : null,
+      pmi_6wk_due_date: body.pmi_6wk_due_date
+        ? String(body.pmi_6wk_due_date)
+        : body.pmi_due_date
+          ? String(body.pmi_due_date)
+          : null,
       status: (body.status === "Stopped" ? "Stopped" : "In service") as MachineStatus,
     });
     return jsonOk({ machine }, 201);

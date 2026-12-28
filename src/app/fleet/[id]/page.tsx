@@ -72,7 +72,11 @@ export default function FleetDetailPage() {
                 <dd>{formatDate(machine.puwer_due_date)}</dd>
               </div>
               <div>
-                <dt className="font-bold text-[var(--ink-soft)]">Next service</dt>
+                <dt className="font-bold text-[var(--ink-soft)]">Service due</dt>
+                <dd>{formatDate(machine.service_due_date)}</dd>
+              </div>
+              <div>
+                <dt className="font-bold text-[var(--ink-soft)]">Next service hours</dt>
                 <dd>{hours(machine.next_service_hours)}</dd>
               </div>
             </>
@@ -86,10 +90,12 @@ export default function FleetDetailPage() {
                 <dt className="font-bold text-[var(--ink-soft)]">Service due</dt>
                 <dd>{formatDate(machine.service_due_date)}</dd>
               </div>
-              <div>
-                <dt className="font-bold text-[var(--ink-soft)]">6-weekly PMI</dt>
-                <dd>{formatDate(machine.pmi_due_date)}</dd>
-              </div>
+              {machine.vehicle_class === "Lorry" && (
+                <div>
+                  <dt className="font-bold text-[var(--ink-soft)]">6-weekly PMI</dt>
+                  <dd>{formatDate(machine.pmi_6wk_due_date ?? machine.pmi_due_date)}</dd>
+                </div>
+              )}
             </>
           )}
         </dl>

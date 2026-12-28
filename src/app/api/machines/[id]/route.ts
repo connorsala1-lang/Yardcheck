@@ -86,11 +86,21 @@ export async function PATCH(
           ? String(body.service_due_date)
           : null,
     pmi_due_date:
-      body.pmi_due_date === undefined
+      body.pmi_6wk_due_date === undefined && body.pmi_due_date === undefined
         ? undefined
-        : body.pmi_due_date
-          ? String(body.pmi_due_date)
-          : null,
+        : body.pmi_6wk_due_date
+          ? String(body.pmi_6wk_due_date)
+          : body.pmi_due_date
+            ? String(body.pmi_due_date)
+            : null,
+    pmi_6wk_due_date:
+      body.pmi_6wk_due_date === undefined && body.pmi_due_date === undefined
+        ? undefined
+        : body.pmi_6wk_due_date
+          ? String(body.pmi_6wk_due_date)
+          : body.pmi_due_date
+            ? String(body.pmi_due_date)
+            : null,
     status:
       body.status == null
         ? undefined

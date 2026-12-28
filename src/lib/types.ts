@@ -58,9 +58,31 @@ export interface Machine {
   mot_due_date: string | null;
   service_due_date: string | null;
   pmi_due_date: string | null;
+  pmi_6wk_due_date: string | null;
   status: MachineStatus;
   created_at: string;
   updated_at: string;
+}
+
+export type FleetSection =
+  | "all"
+  | "excavators"
+  | "rollers"
+  | "dumpers"
+  | "other_plant"
+  | "lorries"
+  | "vans";
+
+export type CustomCheckScope = "category" | "machine";
+
+export interface CustomCheckItem {
+  id: number;
+  scope_type: CustomCheckScope;
+  scope_value: string;
+  label: string;
+  category_group: string;
+  active: boolean;
+  created_at: string;
 }
 
 export interface Driver {
@@ -80,6 +102,8 @@ export interface CheckItemMaster {
   item_order: number;
   check_item: string;
   critical_stop_work: boolean;
+  custom?: boolean;
+  category_group?: string;
 }
 
 export interface CheckItemResult {

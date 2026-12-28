@@ -102,7 +102,7 @@ export function CheckSheet({
       ),
     );
     api<{ items: CheckItemMaster[] }>(
-      `/api/check-items?category=${encodeURIComponent(selectedMachine.category)}`,
+      `/api/check-items?machine_id=${encodeURIComponent(selectedMachine.id)}`,
     )
       .then((data) => {
         setItems(data.items);
@@ -324,11 +324,13 @@ export function CheckSheet({
             {items.map((item) => {
               const draft = drafts[item.item_order] ?? emptyDraft();
               return (
-                <article key={item.id} className="yard-card p-4">
+                <article key={`${item.custom ? "custom" : "master"}-${item.id}`} className="yard-card p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <div className="text-xs font-extrabold text-[var(--amber)]">
-                        {item.item_order}
+                        {item.custom
+                          ? item.category_group || "Office Custom Checks"
+                          : item.item_order}
                         {item.critical_stop_work ? " · critical" : ""}
                       </div>
                       <h2 className="text-lg font-bold leading-snug">{item.check_item}</h2>

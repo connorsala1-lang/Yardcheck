@@ -10,7 +10,8 @@ const NAV = [
   { href: "/fleet", label: "Fleet", short: "Fleet" },
   { href: "/defects", label: "Defects", short: "Defects" },
   { href: "/drivers", label: "Drivers", short: "Drivers" },
-  { href: "/compliance", label: "LOLER / PUWER", short: "Alerts" },
+  { href: "/compliance", label: "Fleet Compliance", short: "Alerts" },
+  { href: "/checklists", label: "Checklist Manager", short: "Lists" },
   { href: "/costing", label: "Job costing", short: "Costs" },
   { href: "/pricing", label: "Pricing", short: "Plans" },
 ];
