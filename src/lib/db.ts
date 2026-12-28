@@ -174,9 +174,6 @@ function nextPrefixedId(db: SqliteDb, table: string, prefix: string, width: numb
 
 function migrate(db: SqliteDb) {
   db.exec(`
-    PRAGMA foreign_keys = ON;
-    PRAGMA journal_mode = WAL;
-
     CREATE TABLE IF NOT EXISTS machines (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -329,17 +326,33 @@ function ensureMachineColumns(db: SqliteDb) {
   }
 }
 
+function machineCount(db: SqliteDb): number {
+  return (db.prepare("SELECT COUNT(*) AS n FROM machines").get() as { n: number }).n;
+}
+
 function seedIfEmpty(db: SqliteDb) {
-  const count = db.prepare("SELECT COUNT(*) AS n FROM machines").get() as { n: number };
-  if (count.n > 0) return;
+  if (machineCount(db) > 0) return;
 
   const stamp = nowIso();
   const insertMachine = db.prepare(`
     INSERT INTO machines (
-      id, name, category, make_model, serial_no, current_hours, last_service_hours,
+      id, name, vehicle_class, category, make_model, serial_no, current_hours, last_service_hours,
       next_service_hours, loler_due_date, puwer_due_date, status, created_at, updated_at
-    ) VALUES (@id, @name, @category, @make_model, @serial_no, @current_hours, @last_service_hours,
+    ) VALUES (@id, @name, @vehicle_class, @category, @make_model, @serial_no, @current_hours, @last_service_hours,
       @next_service_hours, @loler_due_date, @puwer_due_date, @status, @created_at, @updated_at)
+  `);
+  const insertRoadVehicle = db.prepare(`
+    INSERT INTO machines (
+      id, name, vehicle_class, category, make_model, serial_no, registration,
+      current_hours, last_service_hours, next_service_hours, current_mileage,
+      loler_due_date, puwer_due_date, mot_due_date, service_due_date, pmi_due_date,
+      status, created_at, updated_at
+    ) VALUES (
+      @id, @name, @vehicle_class, @category, @make_model, @serial_no, @registration,
+      @current_hours, @last_service_hours, @next_service_hours, @current_mileage,
+      @loler_due_date, @puwer_due_date, @mot_due_date, @service_due_date, @pmi_due_date,
+      @status, @created_at, @updated_at
+    )
   `);
   const insertDriver = db.prepare(`
     INSERT INTO drivers (id, name, tickets_certs, primary_site, active, created_at)
@@ -379,9 +392,21 @@ function seedIfEmpty(db: SqliteDb) {
   `);
 
   const tx = db.transaction(() => {
+    // Recheck inside the transaction so a concurrent cold start cannot seed twice.
+    if (machineCount(db) > 0) return;
+
     for (const machine of SEED_MACHINES) {
       insertMachine.run({
         ...machine,
+        vehicle_class: "Plant",
+        created_at: stamp,
+        updated_at: stamp,
+      });
+    }
+    // Road vehicles must exist before driver assignments such as KPH-V01 / KPH-L01.
+    for (const vehicle of SEED_ROAD_VEHICLES) {
+      insertRoadVehicle.run({
+        ...vehicle,
         created_at: stamp,
         updated_at: stamp,
       });
@@ -566,12 +591,29 @@ function ensureFleetExtensions(db: SqliteDb) {
   }
 }
 
-export function getDb(): SqliteDb {
-  if (!globalForDb.yardcheckDb) {
-    const db = new Database(dbPath());
+function initializeDatabase(db: SqliteDb) {
+  db.pragma("busy_timeout = 15000");
+  db.pragma("foreign_keys = ON");
+  db.pragma("journal_mode = WAL");
+
+  const init = db.transaction(() => {
     migrate(db);
     seedIfEmpty(db);
     ensureFleetExtensions(db);
+  });
+  // BEGIN IMMEDIATE serializes cold-start schema creation and seeding.
+  init.immediate();
+}
+
+export function getDb(): SqliteDb {
+  if (!globalForDb.yardcheckDb) {
+    const db = new Database(dbPath());
+    try {
+      initializeDatabase(db);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
     globalForDb.yardcheckDb = db;
   }
   return globalForDb.yardcheckDb;
