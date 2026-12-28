@@ -1,4 +1,5 @@
-import { createMachine, listMachines } from "@/lib/db";
+import { requireOffice, requireSession } from "@/lib/auth-guard";
+import { createMachine, getDriver, listMachines } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import {
   MACHINE_CATEGORIES,
@@ -11,11 +12,21 @@ import {
 
 export const runtime = "nodejs";
 
-export function GET() {
-  return jsonOk({ machines: listMachines() });
+export async function GET() {
+  const auth = await requireSession();
+  if (auth.error) return auth.error;
+  const machines = listMachines();
+  if (auth.user.role === "driver") {
+    const driver = getDriver(auth.user.driver_id || auth.user.id);
+    const assigned = new Set(driver?.assigned_machine_ids ?? []);
+    return jsonOk({ machines: machines.filter((machine) => assigned.has(machine.id)) });
+  }
+  return jsonOk({ machines });
 }
 
 export async function POST(request: Request) {
+  const auth = await requireOffice();
+  if (auth.error) return auth.error;
   try {
     const body = await request.json();
     const id = String(body.id ?? "").trim().toUpperCase();

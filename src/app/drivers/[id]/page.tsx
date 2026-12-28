@@ -13,6 +13,8 @@ export default function DriverDetailPage() {
   const [machines, setMachines] = useState<Machine[]>([]);
   const [assigned, setAssigned] = useState<string[]>([]);
   const [clientEmail, setClientEmail] = useState("");
+  const [loginEmail, setLoginEmail] = useState("");
+  const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
 
@@ -25,6 +27,7 @@ export default function DriverDetailPage() {
         setDriver(driverData.driver);
         setAssigned(driverData.driver.assigned_machine_ids);
         setClientEmail(driverData.driver.client_email ?? "");
+        setLoginEmail(driverData.driver.login_email ?? "");
         setMachines(machineData.machines);
       })
       .catch((err: Error) => setError(err.message));
@@ -42,6 +45,26 @@ export default function DriverDetailPage() {
       setSaved("Machine assignments saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save assignments");
+    }
+  }
+
+  async function saveLogin() {
+    setError("");
+    setSaved("");
+    try {
+      const data = await api<{ driver: Driver }>(`/api/drivers/${params.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          login_email: loginEmail,
+          ...(pin ? { pin } : {}),
+        }),
+      });
+      setDriver(data.driver);
+      setLoginEmail(data.driver.login_email ?? "");
+      setPin("");
+      setSaved("Driver login email and PIN updated.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save driver login");
     }
   }
 
@@ -79,6 +102,35 @@ export default function DriverDetailPage() {
         <p className="mt-1">{driver.tickets_certs}</p>
         <p className="font-semibold">{driver.primary_site}</p>
       </div>
+
+      <section className="yard-card p-4 space-y-3">
+        <h2 className="display text-3xl">Driver login</h2>
+        <label className="block text-sm font-bold">
+          Login email
+          <input
+            className="yard-input mt-1"
+            type="email"
+            value={loginEmail}
+            onChange={(event) => setLoginEmail(event.target.value)}
+            placeholder="driver@kph.co.uk"
+          />
+        </label>
+        <label className="block text-sm font-bold">
+          New 4-digit PIN
+          <input
+            className="yard-input mt-1"
+            type="password"
+            inputMode="numeric"
+            maxLength={4}
+            value={pin}
+            onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 4))}
+            placeholder="Leave blank to keep current PIN"
+          />
+        </label>
+        <button type="button" className="yard-btn yard-btn-primary" onClick={saveLogin}>
+          Save login
+        </button>
+      </section>
 
       <section className="yard-card p-4 space-y-3">
         <h2 className="display text-3xl">Saved client / site agent email</h2>

@@ -1,6 +1,7 @@
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
+    credentials: "include",
     headers: {
       ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
       ...(init?.headers ?? {}),
@@ -8,6 +9,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     cache: "no-store",
   });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && typeof window !== "undefined") {
+    window.location.href = "/login";
+  }
   if (!response.ok) {
     throw new Error(data.error || `Request failed (${response.status})`);
   }

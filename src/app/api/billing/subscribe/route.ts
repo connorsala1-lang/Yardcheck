@@ -1,10 +1,13 @@
+import { requireOffice } from "@/lib/auth-guard";
 import { createSubscription, latestSubscription } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import { PLANS } from "@/lib/types";
 
 export const runtime = "nodejs";
 
-export function GET() {
+export async function GET() {
+  const auth = await requireOffice();
+  if (auth.error) return auth.error;
   return jsonOk({
     plans: PLANS,
     subscription: latestSubscription(),
@@ -14,6 +17,8 @@ export function GET() {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireOffice();
+  if (auth.error) return auth.error;
   const body = await request.json();
   const plan = PLANS.find((item) => item.id === body.plan_id);
   if (!plan) return jsonError("Choose a plan");

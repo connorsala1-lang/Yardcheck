@@ -1,3 +1,4 @@
+import { driverAssignedTo, requireOffice, requireSession } from "@/lib/auth-guard";
 import {
   createCustomCheckItem,
   getMachine,
@@ -13,15 +14,24 @@ export const runtime = "nodejs";
 
 const CATEGORY_SCOPES = new Set(CUSTOM_CATEGORY_SCOPES.map((item) => item.value));
 
-export function GET(request: Request) {
+export async function GET(request: Request) {
+  const auth = await requireSession();
+  if (auth.error) return auth.error;
   const params = new URL(request.url).searchParams;
   const machineId = params.get("machine_id");
   if (machineId) {
+    if (
+      auth.user.role === "driver" &&
+      !driverAssignedTo(auth.user.driver_id || auth.user.id, machineId)
+    ) {
+      return jsonError("Not assigned to your profile", 403);
+    }
     const machine = getMachine(machineId);
     if (!machine) return jsonError("Machine not found", 404);
     return jsonOk({ items: listSheetItems(machine) });
   }
   if (params.get("custom") === "1") {
+    if (auth.user.role !== "office") return jsonError("Office access required", 403);
     return jsonOk({
       items: listCustomCheckItems(params.get("include_inactive") === "1"),
     });
@@ -31,6 +41,8 @@ export function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireOffice();
+  if (auth.error) return auth.error;
   const body = await request.json().catch(() => ({}));
   const scope_type = String(body.scope_type ?? "") as CustomCheckScope;
   const scope_value = String(body.scope_value ?? "").trim();

@@ -1,4 +1,5 @@
 import QRCode from "qrcode";
+import { requireOffice } from "@/lib/auth-guard";
 import { getMachine } from "@/lib/db";
 import { jsonError, publicCheckUrl, requestOrigin } from "@/lib/http";
 
@@ -8,6 +9,8 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireOffice();
+  if (auth.error) return auth.error;
   const { id } = await context.params;
   const machineId = decodeURIComponent(id);
   const machine = getMachine(machineId);

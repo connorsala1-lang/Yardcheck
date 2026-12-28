@@ -7,8 +7,10 @@ import {
   SEED_DRIVERS,
   SEED_JOBS,
   SEED_MACHINES,
+  SEED_OFFICE_USER,
   SEED_ROAD_VEHICLES,
 } from "./seed-data";
+import { hashSecret } from "./auth";
 import {
   isRoadVehicle,
   vehicleClassForCategory,
@@ -90,6 +92,7 @@ function mapDriver(db: SqliteDb, row: Record<string, unknown>): Driver {
     tickets_certs: String(row.tickets_certs ?? ""),
     primary_site: String(row.primary_site ?? ""),
     client_email: row.client_email ? String(row.client_email) : null,
+    login_email: row.login_email ? String(row.login_email) : null,
     active: asBool(row.active),
     created_at: String(row.created_at),
     assigned_machine_ids: assigned.map((item) => item.machine_id),
@@ -219,7 +222,18 @@ function migrate(db: SqliteDb) {
       tickets_certs TEXT NOT NULL DEFAULT '',
       primary_site TEXT NOT NULL DEFAULT '',
       client_email TEXT,
+      login_email TEXT,
+      pin_hash TEXT,
       active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS office_users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
 
@@ -343,6 +357,12 @@ function ensureDriverColumns(db: SqliteDb) {
   if (!columns.has("client_email")) {
     db.exec("ALTER TABLE drivers ADD COLUMN client_email TEXT");
   }
+  if (!columns.has("login_email")) {
+    db.exec("ALTER TABLE drivers ADD COLUMN login_email TEXT");
+  }
+  if (!columns.has("pin_hash")) {
+    db.exec("ALTER TABLE drivers ADD COLUMN pin_hash TEXT");
+  }
 }
 
 function ensureMachineColumns(db: SqliteDb) {
@@ -403,8 +423,8 @@ function seedIfEmpty(db: SqliteDb) {
     )
   `);
   const insertDriver = db.prepare(`
-    INSERT INTO drivers (id, name, tickets_certs, primary_site, client_email, active, created_at)
-    VALUES (@id, @name, @tickets_certs, @primary_site, @client_email, @active, @created_at)
+    INSERT INTO drivers (id, name, tickets_certs, primary_site, client_email, login_email, pin_hash, active, created_at)
+    VALUES (@id, @name, @tickets_certs, @primary_site, @client_email, @login_email, @pin_hash, @active, @created_at)
   `);
   const insertAssign = db.prepare(
     "INSERT INTO driver_machines (driver_id, machine_id) VALUES (?, ?)",
@@ -466,6 +486,8 @@ function seedIfEmpty(db: SqliteDb) {
         tickets_certs: driver.tickets_certs,
         primary_site: driver.primary_site,
         client_email: driver.client_email,
+        login_email: driver.login_email,
+        pin_hash: hashSecret(driver.pin),
         active: driver.active ? 1 : 0,
         created_at: stamp,
       });
@@ -647,6 +669,45 @@ function ensureFleetExtensions(db: SqliteDb) {
   }
 }
 
+function seedAuthAccounts(db: SqliteDb) {
+  const office = db
+    .prepare("SELECT id FROM office_users WHERE email = ?")
+    .get(SEED_OFFICE_USER.email) as { id: number } | undefined;
+  if (!office) {
+    db.prepare(
+      `INSERT INTO office_users (email, name, role, password_hash, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).run(
+      SEED_OFFICE_USER.email,
+      SEED_OFFICE_USER.name,
+      SEED_OFFICE_USER.role,
+      hashSecret(SEED_OFFICE_USER.password),
+      nowIso(),
+    );
+  }
+
+  for (const driver of SEED_DRIVERS) {
+    const row = db
+      .prepare("SELECT id, login_email, pin_hash FROM drivers WHERE id = ?")
+      .get(driver.id) as
+      | { id: string; login_email: string | null; pin_hash: string | null }
+      | undefined;
+    if (!row) continue;
+    if (!row.login_email) {
+      db.prepare("UPDATE drivers SET login_email = ? WHERE id = ?").run(
+        driver.login_email,
+        driver.id,
+      );
+    }
+    if (!row.pin_hash) {
+      db.prepare("UPDATE drivers SET pin_hash = ? WHERE id = ?").run(
+        hashSecret(driver.pin),
+        driver.id,
+      );
+    }
+  }
+}
+
 function initializeDatabase(db: SqliteDb) {
   db.pragma("busy_timeout = 15000");
   db.pragma("foreign_keys = ON");
@@ -656,6 +717,7 @@ function initializeDatabase(db: SqliteDb) {
     migrate(db);
     seedIfEmpty(db);
     ensureFleetExtensions(db);
+    seedAuthAccounts(db);
   });
   // BEGIN IMMEDIATE serializes cold-start schema creation and seeding.
   init.immediate();
@@ -813,19 +875,23 @@ export function createDriver(input: {
   tickets_certs: string;
   primary_site: string;
   client_email?: string | null;
+  login_email?: string | null;
+  pin?: string | null;
   assigned_machine_ids?: string[];
 }): Driver {
   const db = getDb();
   const id = nextPrefixedId(db, "drivers", "DRV-", 2);
   db.prepare(
-    `INSERT INTO drivers (id, name, tickets_certs, primary_site, client_email, active, created_at)
-     VALUES (?, ?, ?, ?, ?, 1, ?)`,
+    `INSERT INTO drivers (id, name, tickets_certs, primary_site, client_email, login_email, pin_hash, active, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
   ).run(
     id,
     input.name,
     input.tickets_certs,
     input.primary_site,
     normalizeEmail(input.client_email),
+    normalizeEmail(input.login_email),
+    input.pin ? hashSecret(input.pin) : null,
     nowIso(),
   );
   setDriverMachines(id, input.assigned_machine_ids ?? []);
@@ -835,26 +901,66 @@ export function createDriver(input: {
 export function updateDriver(
   id: string,
   patch: Partial<
-    Pick<Driver, "name" | "tickets_certs" | "primary_site" | "client_email" | "active">
-  >,
+    Pick<Driver, "name" | "tickets_certs" | "primary_site" | "client_email" | "login_email" | "active">
+  > & { pin?: string | null },
 ): Driver | null {
   const current = getDriver(id);
   if (!current) return null;
-  getDb()
-    .prepare(
-      `UPDATE drivers SET name = ?, tickets_certs = ?, primary_site = ?, client_email = ?, active = ? WHERE id = ?`,
-    )
-    .run(
-      patch.name ?? current.name,
-      patch.tickets_certs ?? current.tickets_certs,
-      patch.primary_site ?? current.primary_site,
-      patch.client_email !== undefined
-        ? normalizeEmail(patch.client_email)
-        : current.client_email,
-      (patch.active ?? current.active) ? 1 : 0,
-      id,
-    );
+  const db = getDb();
+  db.prepare(
+    `UPDATE drivers SET name = ?, tickets_certs = ?, primary_site = ?, client_email = ?, login_email = ?, active = ? WHERE id = ?`,
+  ).run(
+    patch.name ?? current.name,
+    patch.tickets_certs ?? current.tickets_certs,
+    patch.primary_site ?? current.primary_site,
+    patch.client_email !== undefined
+      ? normalizeEmail(patch.client_email)
+      : current.client_email,
+    patch.login_email !== undefined
+      ? normalizeEmail(patch.login_email)
+      : current.login_email,
+    (patch.active ?? current.active) ? 1 : 0,
+    id,
+  );
+  if (patch.pin) {
+    db.prepare("UPDATE drivers SET pin_hash = ? WHERE id = ?").run(hashSecret(patch.pin), id);
+  }
   return getDriver(id);
+}
+
+export function getDriverAuthByEmail(email: string): {
+  driver: Driver;
+  pin_hash: string | null;
+} | null {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT * FROM drivers WHERE lower(login_email) = lower(?)")
+    .get(email.trim()) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    driver: mapDriver(db, row),
+    pin_hash: row.pin_hash ? String(row.pin_hash) : null,
+  };
+}
+
+export function getOfficeUserByEmail(email: string): {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  password_hash: string;
+} | null {
+  const row = getDb()
+    .prepare("SELECT * FROM office_users WHERE lower(email) = lower(?)")
+    .get(email.trim()) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    email: String(row.email),
+    name: String(row.name),
+    role: String(row.role),
+    password_hash: String(row.password_hash),
+  };
 }
 
 function normalizeEmail(value: string | null | undefined): string | null {

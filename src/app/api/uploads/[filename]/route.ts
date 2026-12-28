@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { requireSession } from "@/lib/auth-guard";
 import { uploadsDir } from "@/lib/paths";
 import { jsonError } from "@/lib/http";
 
@@ -19,6 +20,8 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ filename: string }> },
 ) {
+  const auth = await requireSession();
+  if (auth.error) return auth.error;
   const { filename } = await context.params;
   if (!/^[a-zA-Z0-9._-]+$/.test(filename)) return jsonError("Invalid file", 400);
   const filePath = path.join(uploadsDir(), filename);

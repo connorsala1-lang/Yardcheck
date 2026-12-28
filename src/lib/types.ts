@@ -91,9 +91,20 @@ export interface Driver {
   tickets_certs: string;
   primary_site: string;
   client_email: string | null;
+  login_email: string | null;
   active: boolean;
   created_at: string;
   assigned_machine_ids: string[];
+}
+
+export type AuthRole = "driver" | "office";
+
+export interface AuthUser {
+  role: AuthRole;
+  id: string;
+  email: string;
+  name: string;
+  driver_id?: string;
 }
 
 export interface CheckItemMaster {

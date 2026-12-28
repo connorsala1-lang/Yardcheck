@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
+import { requireSession } from "@/lib/auth-guard";
 import { uploadsDir } from "@/lib/paths";
 import { jsonError, jsonOk } from "@/lib/http";
 
@@ -16,6 +17,8 @@ const ALLOWED = new Map([
 ]);
 
 export async function POST(request: Request) {
+  const auth = await requireSession();
+  if (auth.error) return auth.error;
   const form = await request.formData();
   const file = form.get("file");
   if (!(file instanceof File)) return jsonError("Choose a photo to upload");

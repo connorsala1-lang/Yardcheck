@@ -15,6 +15,8 @@ export default function DriversPage() {
   const [tickets, setTickets] = useState("");
   const [site, setSite] = useState("");
   const [clientEmail, setClientEmail] = useState("");
+  const [loginEmail, setLoginEmail] = useState("");
+  const [pin, setPin] = useState("");
   const [assigned, setAssigned] = useState<string[]>([]);
 
   async function load() {
@@ -41,6 +43,8 @@ export default function DriversPage() {
           tickets_certs: tickets,
           primary_site: site,
           client_email: clientEmail,
+          login_email: loginEmail,
+          pin,
           assigned_machine_ids: assigned,
         }),
       });
@@ -48,6 +52,8 @@ export default function DriversPage() {
       setTickets("");
       setSite("");
       setClientEmail("");
+      setLoginEmail("");
+      setPin("");
       setAssigned([]);
       setOpen(false);
       await load();
@@ -82,6 +88,11 @@ export default function DriversPage() {
                   <h2 className="display text-3xl">{driver.name}</h2>
                   <p className="text-sm text-[var(--ink-soft)]">{driver.tickets_certs}</p>
                   <p className="mt-1 font-semibold">{driver.primary_site}</p>
+                  {driver.login_email && (
+                    <p className="text-sm text-[var(--ink-soft)]">
+                      Driver login email: {driver.login_email}
+                    </p>
+                  )}
                   {driver.client_email && (
                     <p className="text-sm text-[var(--ink-soft)]">
                       Saved client / site agent email: {driver.client_email}
@@ -150,6 +161,28 @@ export default function DriversPage() {
               value={site}
               onChange={(event) => setSite(event.target.value)}
             />
+            <label className="block">
+              <span className="text-sm font-bold">Driver login email</span>
+              <input
+                className="yard-input mt-1"
+                type="email"
+                placeholder="driver@kph.co.uk"
+                value={loginEmail}
+                onChange={(event) => setLoginEmail(event.target.value)}
+              />
+            </label>
+            <label className="block">
+              <span className="text-sm font-bold">4-digit PIN</span>
+              <input
+                className="yard-input mt-1"
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                placeholder="4-digit PIN"
+                value={pin}
+                onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 4))}
+              />
+            </label>
             <label className="block">
               <span className="text-sm font-bold">Saved client / site agent email</span>
               <input

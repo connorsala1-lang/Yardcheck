@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 
 const NAV = [
@@ -18,11 +18,31 @@ const NAV = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [moreOpen, setMoreOpen] = useState(false);
+  const loginPage = pathname === "/login";
   const operatorMode = pathname === "/operator" || pathname.startsWith("/operator/");
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+
+  async function signOut() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.replace("/login");
+    router.refresh();
+  }
+
+  if (loginPage) {
+    return (
+      <div className="min-h-screen bg-[var(--paper)]">
+        <header className="bg-[var(--slate)] text-white px-4 py-4">
+          <div className="display text-3xl leading-none text-[var(--amber-2)]">YARDCHECK</div>
+          <div className="mt-1 text-sm text-white/70">KPH Plant Hire · Fife</div>
+        </header>
+        <main className="px-4 py-6 sm:px-6">{children}</main>
+      </div>
+    );
+  }
 
   if (operatorMode) {
     return (
@@ -32,9 +52,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="display text-2xl leading-none text-[var(--amber-2)]">YARDCHECK</div>
             <div className="text-[11px] text-white/70">Operator Mode</div>
           </Link>
-          <Link href="/" className="yard-btn yard-btn-ghost !min-h-10 !py-2 text-sm !text-[var(--ink)]">
-            Owner view
-          </Link>
+          <button
+            type="button"
+            className="yard-btn yard-btn-ghost !min-h-10 !py-2 text-sm !text-[var(--ink)]"
+            onClick={signOut}
+          >
+            Sign out
+          </button>
         </header>
         <main className="px-4 py-5 sm:px-6 max-w-3xl mx-auto pb-10">{children}</main>
       </div>
@@ -48,14 +72,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <Link href="/" className="block">
             <div className="display text-3xl leading-none text-[var(--amber-2)]">YARDCHECK</div>
             <div className="mt-2 text-sm text-white/70">KPH Plant Hire · Fife</div>
-          </Link>
-        </div>
-        <div className="px-3 pt-3">
-          <Link
-            href="/operator"
-            className="block rounded-xl bg-[var(--amber)] px-4 py-3 font-extrabold text-[#1a1206]"
-          >
-            Operator Mode
           </Link>
         </div>
         <nav className="flex-1 p-3 space-y-1">
@@ -73,8 +89,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
           ))}
         </nav>
-        <div className="p-5 text-xs text-white/55">
-          Pre-start · LOLER · PUWER · job cost
+        <div className="p-4">
+          <button
+            type="button"
+            className="yard-btn yard-btn-ghost w-full !text-[var(--ink)]"
+            onClick={signOut}
+          >
+            Sign out
+          </button>
         </div>
       </aside>
 
@@ -85,14 +107,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="text-[11px] text-white/70">Plant yard · Fife</div>
           </Link>
           <div className="hidden lg:block text-sm text-white/70">Owner / workshop</div>
-          <div className="flex items-center gap-2">
-            <Link
-              href="/operator"
-              className="yard-btn yard-btn-primary !min-h-10 !py-2 text-sm"
-            >
-              Operator Mode
-            </Link>
-          </div>
+          <button
+            type="button"
+            className="yard-btn yard-btn-primary !min-h-10 !py-2 text-sm"
+            onClick={signOut}
+          >
+            Sign out
+          </button>
         </header>
         <main className="px-4 py-5 sm:px-6 lg:px-8 max-w-6xl">{children}</main>
       </div>
@@ -120,13 +141,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
         {moreOpen && (
           <div className="grid grid-cols-2 gap-2 p-3 border-t border-white/10 bg-[var(--slate-2)]">
-            <Link
-              href="/operator"
-              onClick={() => setMoreOpen(false)}
-              className="rounded-xl bg-[var(--amber)] px-3 py-3 text-sm font-extrabold text-[#1a1206]"
-            >
-              Operator Mode
-            </Link>
             {NAV.slice(4).map((item) => (
               <Link
                 key={item.href}
@@ -144,6 +158,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               Check history
             </Link>
+            <button
+              type="button"
+              onClick={signOut}
+              className="rounded-xl bg-white/5 px-3 py-3 text-left text-sm font-semibold"
+            >
+              Sign out
+            </button>
           </div>
         )}
       </nav>

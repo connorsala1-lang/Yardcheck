@@ -1,3 +1,4 @@
+import { driverAssignedTo, requireOffice, requireSession } from "@/lib/auth-guard";
 import { deleteMachine, getMachine, updateMachine } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import {
@@ -15,8 +16,17 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireSession();
+  if (auth.error) return auth.error;
   const { id } = await context.params;
-  const machine = getMachine(decodeURIComponent(id));
+  const machineId = decodeURIComponent(id);
+  if (
+    auth.user.role === "driver" &&
+    !driverAssignedTo(auth.user.driver_id || auth.user.id, machineId)
+  ) {
+    return jsonError("Not assigned to your profile", 403);
+  }
+  const machine = getMachine(machineId);
   if (!machine) return jsonError("Machine not found", 404);
   return jsonOk({ machine });
 }
@@ -25,6 +35,8 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireOffice();
+  if (auth.error) return auth.error;
   const { id } = await context.params;
   const machineId = decodeURIComponent(id);
   if (!getMachine(machineId)) return jsonError("Machine not found", 404);
@@ -113,6 +125,8 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireOffice();
+  if (auth.error) return auth.error;
   const { id } = await context.params;
   const result = deleteMachine(decodeURIComponent(id));
   if (!result.ok) return jsonError(result.error ?? "Machine not found", result.error ? 409 : 404);

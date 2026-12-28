@@ -1,3 +1,4 @@
+import { requireOffice } from "@/lib/auth-guard";
 import {
   deleteCustomCheckItem,
   getCustomCheckItem,
@@ -11,6 +12,8 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireOffice();
+  if (auth.error) return auth.error;
   const { id } = await context.params;
   const itemId = Number(id);
   if (!Number.isInteger(itemId) || !getCustomCheckItem(itemId)) {
@@ -30,6 +33,8 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireOffice();
+  if (auth.error) return auth.error;
   const { id } = await context.params;
   const itemId = Number(id);
   if (!Number.isInteger(itemId) || !deleteCustomCheckItem(itemId)) {

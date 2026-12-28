@@ -1,0 +1,113 @@
+import { NextResponse, type NextRequest } from "next/server";
+
+const SESSION_COOKIE = "yc_session";
+const OFFICE_PREFIXES = [
+  "/fleet",
+  "/compliance",
+  "/checklists",
+  "/drivers",
+  "/defects",
+  "/costing",
+  "/pricing",
+  "/checks",
+];
+
+function sessionSecret(): string {
+  return process.env.YARDCHECK_SESSION_SECRET?.trim() || "yardcheck-kph-fife-session-fallback";
+}
+
+function base64UrlToBytes(value: string): Uint8Array {
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((value.length + 3) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+async function readRole(token: string | undefined): Promise<"driver" | "office" | null> {
+  if (!token || !token.includes(".")) return null;
+  const [body, signature] = token.split(".");
+  if (!body || !signature) return null;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(sessionSecret()),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signed = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
+  const expected = btoa(String.fromCharCode(...new Uint8Array(signed)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+  if (expected !== signature) return null;
+  try {
+    const json = JSON.parse(new TextDecoder().decode(base64UrlToBytes(body))) as {
+      role?: string;
+      exp?: number;
+    };
+    if (!json.role || !json.exp || json.exp < Math.floor(Date.now() / 1000)) return null;
+    return json.role === "driver" || json.role === "office" ? json.role : null;
+  } catch {
+    return null;
+  }
+}
+
+function isPublicPath(pathname: string): boolean {
+  return (
+    pathname === "/login" ||
+    pathname === "/api/health" ||
+    pathname.startsWith("/api/auth/") ||
+    pathname.startsWith("/_next/") ||
+    pathname === "/manifest.json" ||
+    pathname === "/sw.js" ||
+    pathname === "/favicon.ico" ||
+    pathname.startsWith("/icon-") ||
+    pathname.startsWith("/apple-touch-icon") ||
+    pathname.startsWith("/favicon")
+  );
+}
+
+function isOfficePage(pathname: string): boolean {
+  if (pathname === "/" || pathname === "/check") return true;
+  return OFFICE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+export async function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const role = await readRole(request.cookies.get(SESSION_COOKIE)?.value);
+
+  if (pathname === "/login") {
+    if (role) {
+      return NextResponse.redirect(new URL(role === "driver" ? "/operator" : "/", request.url));
+    }
+    return NextResponse.next();
+  }
+
+  if (isPublicPath(pathname)) return NextResponse.next();
+
+  const isApi = pathname.startsWith("/api/");
+
+  if (!role) {
+    if (isApi) {
+      return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+    }
+    const login = new URL("/login", request.url);
+    return NextResponse.redirect(login);
+  }
+
+  if (role === "driver") {
+    if (isOfficePage(pathname) && !isApi) {
+      return NextResponse.redirect(new URL("/operator", request.url));
+    }
+    if (pathname === "/api/dashboard" || pathname === "/api/compliance") {
+      return NextResponse.json({ error: "Office access required" }, { status: 403 });
+    }
+  }
+
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: ["/((?!_next/static|_next/image).*)"],
+};

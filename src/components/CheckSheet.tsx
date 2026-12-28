@@ -56,18 +56,32 @@ export function CheckSheet({
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState<PrestartCheckDetail | null>(null);
   const [lightbox, setLightbox] = useState<string | null>(null);
+  const [lockedDriver, setLockedDriver] = useState(false);
 
   useEffect(() => {
     Promise.all([
+      api<{ user: { role: string; driver_id?: string }; driver: Driver | null }>("/api/auth/me"),
       api<{ drivers: Driver[] }>("/api/drivers"),
       api<{ machines: Machine[] }>("/api/machines"),
     ])
-      .then(([driverData, machineData]) => {
+      .then(([session, driverData, machineData]) => {
         setDrivers(driverData.drivers);
         setMachines(machineData.machines);
+        if (session.user.role === "driver" && session.driver) {
+          setLockedDriver(true);
+          setDriverId(session.driver.id);
+          setAllFleet(false);
+          if (
+            initialMachineId &&
+            !session.driver.assigned_machine_ids.includes(initialMachineId)
+          ) {
+            setError("Not assigned to your profile");
+            setMachineId("");
+          }
+        }
       })
       .catch((err: Error) => setError(err.message));
-  }, []);
+  }, [initialMachineId]);
 
   const selectedDriver = drivers.find((driver) => driver.id === driverId) ?? null;
   const selectedMachine = machines.find((machine) => machine.id === machineId) ?? null;
@@ -205,6 +219,13 @@ export function CheckSheet({
       </div>
 
       <section className="yard-card p-4 space-y-3">
+        {lockedDriver || operatorMode ? (
+          <div className="rounded-xl bg-[#f7f1e4] p-3">
+            <div className="text-sm font-bold">Driver profile</div>
+            <div className="font-extrabold">{selectedDriver?.name ?? "Signed-in driver"}</div>
+            <div className="text-sm text-[var(--ink-soft)]">{selectedDriver?.primary_site}</div>
+          </div>
+        ) : (
         <label className="block">
           <span className="text-sm font-bold">Driver profile</span>
           <select
@@ -235,7 +256,8 @@ export function CheckSheet({
               ))}
           </select>
         </label>
-        {!operatorMode && (
+        )}
+        {!operatorMode && !lockedDriver && (
           <label className="flex items-center gap-3 min-h-12">
             <input
               type="checkbox"
@@ -251,6 +273,7 @@ export function CheckSheet({
           <select
             className="yard-input mt-1"
             value={machineId}
+            disabled={Boolean(initialMachineId) || lockedDriver}
             onChange={(event) => setMachineId(event.target.value)}
           >
             <option value="">Select machine</option>

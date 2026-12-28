@@ -13,7 +13,7 @@ export default async function OperatorCheckPage({
     <CheckSheet
       operatorMode
       initialMachineId={decodeURIComponent(machineId)}
-      initialDriverId={query.driver ?? "DRV-01"}
+      initialDriverId={query.driver}
     />
   );
 }

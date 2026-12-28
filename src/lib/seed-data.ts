@@ -205,6 +205,8 @@ export const SEED_DRIVERS = [
     assigned_machine_ids: ["KPH-01", "KPH-05", "KPH-V01"],
     primary_site: "Dunfermline Housing Plot 4",
     client_email: "siteagent@dunfermlinehomes.co.uk",
+    login_email: "gavin@kph.co.uk",
+    pin: "1111",
     active: true,
   },
   {
@@ -215,6 +217,8 @@ export const SEED_DRIVERS = [
     assigned_machine_ids: ["KPH-02", "KPH-04", "KPH-L01"],
     primary_site: "Cowdenbeath Roadworks",
     client_email: "agent@fiferoadworks.co.uk",
+    login_email: "tam@kph.co.uk",
+    pin: "2222",
     active: true,
   },
   {
@@ -224,6 +228,8 @@ export const SEED_DRIVERS = [
     assigned_machine_ids: ["KPH-03", "KPH-V02"],
     primary_site: "Kirkcaldy Civils",
     client_email: "civils@kirkcaldycontracting.co.uk",
+    login_email: "craig@kph.co.uk",
+    pin: "3333",
     active: true,
   },
   {
@@ -233,9 +239,18 @@ export const SEED_DRIVERS = [
     assigned_machine_ids: ["KPH-06", "KPH-08", "KPH-L02"],
     primary_site: "Glenrothes Drainage",
     client_email: "drainage@glenrothescivils.co.uk",
+    login_email: "scott@kph.co.uk",
+    pin: "4444",
     active: true,
   },
 ] as const;
+
+export const SEED_OFFICE_USER = {
+  email: "connor@kph.co.uk",
+  name: "Connor Sala",
+  role: "office",
+  password: "yardcheck2026",
+} as const;
 
 export const SEED_CHECK_ITEMS = [
   ["360° Excavator", 1, "Engine oil, coolant and hydraulic oil levels", false],
