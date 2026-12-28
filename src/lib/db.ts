@@ -1,0 +1,1309 @@
+import Database from "better-sqlite3";
+import { dbPath } from "./paths";
+import {
+  SEED_CHECK_ITEMS,
+  SEED_CHECKS,
+  SEED_DEFECTS,
+  SEED_DRIVERS,
+  SEED_JOBS,
+  SEED_MACHINES,
+  SEED_ROAD_VEHICLES,
+} from "./seed-data";
+import {
+  isRoadVehicle,
+  vehicleClassForCategory,
+  type CheckItemMaster,
+  type CheckItemResult,
+  type CheckSubmitPayload,
+  type ComplianceAlert,
+  type DashboardStats,
+  type Defect,
+  type Driver,
+  type JobCost,
+  type Machine,
+  type MachineCostSummary,
+  type PrestartCheck,
+  type PrestartCheckDetail,
+  type VehicleClass,
+} from "./types";
+
+type SqliteDb = Database.Database;
+
+const globalForDb = globalThis as unknown as { yardcheckDb?: SqliteDb };
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function todayDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function asBool(value: unknown): boolean {
+  return Boolean(value);
+}
+
+function mapMachine(row: Record<string, unknown>): Machine {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    vehicle_class: ((row.vehicle_class as VehicleClass) ||
+      vehicleClassForCategory(String(row.category))) as VehicleClass,
+    category: row.category as Machine["category"],
+    make_model: String(row.make_model),
+    serial_no: String(row.serial_no),
+    registration: (row.registration as string | null) ?? null,
+    current_hours: Number(row.current_hours),
+    last_service_hours: Number(row.last_service_hours),
+    next_service_hours: Number(row.next_service_hours),
+    current_mileage: row.current_mileage == null ? null : Number(row.current_mileage),
+    loler_due_date: (row.loler_due_date as string | null) ?? null,
+    puwer_due_date: (row.puwer_due_date as string | null) ?? null,
+    mot_due_date: (row.mot_due_date as string | null) ?? null,
+    service_due_date: (row.service_due_date as string | null) ?? null,
+    pmi_due_date: (row.pmi_due_date as string | null) ?? null,
+    status: row.status as Machine["status"],
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+  };
+}
+
+function mapDriver(db: SqliteDb, row: Record<string, unknown>): Driver {
+  const assigned = db
+    .prepare(
+      "SELECT machine_id FROM driver_machines WHERE driver_id = ? ORDER BY machine_id",
+    )
+    .all(String(row.id)) as { machine_id: string }[];
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    tickets_certs: String(row.tickets_certs ?? ""),
+    primary_site: String(row.primary_site ?? ""),
+    active: asBool(row.active),
+    created_at: String(row.created_at),
+    assigned_machine_ids: assigned.map((item) => item.machine_id),
+  };
+}
+
+function mapCheck(row: Record<string, unknown>): PrestartCheck {
+  return {
+    id: String(row.id),
+    date_time: String(row.date_time),
+    machine_id: String(row.machine_id),
+    driver_id: (row.driver_id as string | null) ?? null,
+    operator_name: String(row.operator_name),
+    engine_hours: Number(row.engine_hours),
+    overall_status: row.overall_status as PrestartCheck["overall_status"],
+    defect_flagged: asBool(row.defect_flagged),
+    defect_severity: (row.defect_severity as PrestartCheck["defect_severity"]) ?? null,
+    notes: (row.notes as string | null) ?? null,
+    machine_name: row.machine_name ? String(row.machine_name) : undefined,
+    machine_category: row.machine_category ? String(row.machine_category) : undefined,
+    machine_vehicle_class: row.machine_vehicle_class
+      ? (String(row.machine_vehicle_class) as VehicleClass)
+      : undefined,
+  };
+}
+
+function mapItem(row: Record<string, unknown>): CheckItemResult {
+  return {
+    id: Number(row.id),
+    check_id: String(row.check_id),
+    master_item_id: row.master_item_id == null ? null : Number(row.master_item_id),
+    item_order: Number(row.item_order),
+    check_item: String(row.check_item),
+    result: row.result as CheckItemResult["result"],
+    orange_note: (row.orange_note as string | null) ?? null,
+    red_severity: (row.red_severity as CheckItemResult["red_severity"]) ?? null,
+    red_description: (row.red_description as string | null) ?? null,
+    photo_url: (row.photo_url as string | null) ?? null,
+  };
+}
+
+function mapDefect(row: Record<string, unknown>): Defect {
+  return {
+    id: String(row.id),
+    check_id: (row.check_id as string | null) ?? null,
+    check_item_result_id:
+      row.check_item_result_id == null ? null : Number(row.check_item_result_id),
+    item_order: row.item_order == null ? null : Number(row.item_order),
+    check_item: (row.check_item as string | null) ?? null,
+    reported_date: String(row.reported_date),
+    machine_id: String(row.machine_id),
+    reported_by: String(row.reported_by),
+    description: String(row.description),
+    severity: row.severity as Defect["severity"],
+    status: row.status as Defect["status"],
+    resolved_date: (row.resolved_date as string | null) ?? null,
+    repair_cost_gbp:
+      row.repair_cost_gbp == null ? null : Number(row.repair_cost_gbp),
+    photo_url: (row.photo_url as string | null) ?? null,
+    rating: row.rating as Defect["rating"],
+    machine_name: row.machine_name ? String(row.machine_name) : undefined,
+  };
+}
+
+function mapJob(row: Record<string, unknown>): JobCost {
+  const fuel = Number(row.fuel_cost_gbp);
+  const parts = Number(row.repair_parts_gbp);
+  const labour = Number(row.fitter_labour_gbp);
+  return {
+    id: String(row.id),
+    date: String(row.date),
+    machine_id: String(row.machine_id),
+    job_site: String(row.job_site),
+    hours_worked: Number(row.hours_worked),
+    fuel_cost_gbp: fuel,
+    repair_parts_gbp: parts,
+    fitter_labour_gbp: labour,
+    total_cost_gbp: fuel + parts + labour,
+    notes: (row.notes as string | null) ?? null,
+    machine_name: row.machine_name ? String(row.machine_name) : undefined,
+  };
+}
+
+function nextPrefixedId(db: SqliteDb, table: string, prefix: string, width: number): string {
+  const row = db
+    .prepare(
+      `SELECT id FROM ${table} WHERE id LIKE ? ORDER BY CAST(SUBSTR(id, ?) AS INTEGER) DESC LIMIT 1`,
+    )
+    .get(`${prefix}%`, prefix.length + 1) as { id: string } | undefined;
+  const current = row ? Number(row.id.slice(prefix.length)) : 0;
+  return `${prefix}${String(current + 1).padStart(width, "0")}`;
+}
+
+function migrate(db: SqliteDb) {
+  db.exec(`
+    PRAGMA foreign_keys = ON;
+    PRAGMA journal_mode = WAL;
+
+    CREATE TABLE IF NOT EXISTS machines (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      make_model TEXT NOT NULL,
+      serial_no TEXT NOT NULL,
+      current_hours REAL NOT NULL DEFAULT 0,
+      last_service_hours REAL NOT NULL DEFAULT 0,
+      next_service_hours REAL NOT NULL DEFAULT 0,
+      loler_due_date TEXT,
+      puwer_due_date TEXT,
+      status TEXT NOT NULL DEFAULT 'In service',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      vehicle_class TEXT NOT NULL DEFAULT 'Plant',
+      registration TEXT,
+      current_mileage REAL,
+      mot_due_date TEXT,
+      service_due_date TEXT,
+      pmi_due_date TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS drivers (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      tickets_certs TEXT NOT NULL DEFAULT '',
+      primary_site TEXT NOT NULL DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS driver_machines (
+      driver_id TEXT NOT NULL,
+      machine_id TEXT NOT NULL,
+      PRIMARY KEY (driver_id, machine_id),
+      FOREIGN KEY (driver_id) REFERENCES drivers(id) ON DELETE CASCADE,
+      FOREIGN KEY (machine_id) REFERENCES machines(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS check_items_master (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category TEXT NOT NULL,
+      item_order INTEGER NOT NULL,
+      check_item TEXT NOT NULL,
+      critical_stop_work INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(category, item_order)
+    );
+
+    CREATE TABLE IF NOT EXISTS prestart_checks (
+      id TEXT PRIMARY KEY,
+      date_time TEXT NOT NULL,
+      machine_id TEXT NOT NULL,
+      driver_id TEXT,
+      operator_name TEXT NOT NULL,
+      engine_hours REAL NOT NULL,
+      overall_status TEXT NOT NULL,
+      defect_flagged INTEGER NOT NULL DEFAULT 0,
+      defect_severity TEXT,
+      notes TEXT,
+      FOREIGN KEY (machine_id) REFERENCES machines(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS check_item_results (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      check_id TEXT NOT NULL,
+      master_item_id INTEGER,
+      item_order INTEGER NOT NULL,
+      check_item TEXT NOT NULL,
+      result TEXT NOT NULL,
+      orange_note TEXT,
+      red_severity TEXT,
+      red_description TEXT,
+      photo_url TEXT,
+      FOREIGN KEY (check_id) REFERENCES prestart_checks(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS defects (
+      id TEXT PRIMARY KEY,
+      check_id TEXT,
+      check_item_result_id INTEGER,
+      item_order INTEGER,
+      check_item TEXT,
+      reported_date TEXT NOT NULL,
+      machine_id TEXT NOT NULL,
+      reported_by TEXT NOT NULL,
+      description TEXT NOT NULL,
+      severity TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Open',
+      resolved_date TEXT,
+      repair_cost_gbp REAL,
+      photo_url TEXT,
+      rating TEXT NOT NULL,
+      FOREIGN KEY (machine_id) REFERENCES machines(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS job_cost_log (
+      id TEXT PRIMARY KEY,
+      date TEXT NOT NULL,
+      machine_id TEXT NOT NULL,
+      job_site TEXT NOT NULL,
+      hours_worked REAL NOT NULL,
+      fuel_cost_gbp REAL NOT NULL DEFAULT 0,
+      repair_parts_gbp REAL NOT NULL DEFAULT 0,
+      fitter_labour_gbp REAL NOT NULL DEFAULT 0,
+      notes TEXT,
+      FOREIGN KEY (machine_id) REFERENCES machines(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      plan_id TEXT NOT NULL,
+      email TEXT NOT NULL,
+      company_name TEXT,
+      status TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_checks_machine ON prestart_checks(machine_id);
+    CREATE INDEX IF NOT EXISTS idx_checks_time ON prestart_checks(date_time);
+    CREATE INDEX IF NOT EXISTS idx_defects_status ON defects(status, rating);
+    CREATE INDEX IF NOT EXISTS idx_jobs_machine ON job_cost_log(machine_id);
+  `);
+  ensureMachineColumns(db);
+}
+
+function ensureMachineColumns(db: SqliteDb) {
+  const columns = new Set(
+    (db.prepare("PRAGMA table_info(machines)").all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  );
+  const additions: [string, string][] = [
+    ["vehicle_class", "TEXT NOT NULL DEFAULT 'Plant'"],
+    ["registration", "TEXT"],
+    ["current_mileage", "REAL"],
+    ["mot_due_date", "TEXT"],
+    ["service_due_date", "TEXT"],
+    ["pmi_due_date", "TEXT"],
+  ];
+  for (const [name, ddl] of additions) {
+    if (!columns.has(name)) {
+      db.exec(`ALTER TABLE machines ADD COLUMN ${name} ${ddl}`);
+    }
+  }
+}
+
+function seedIfEmpty(db: SqliteDb) {
+  const count = db.prepare("SELECT COUNT(*) AS n FROM machines").get() as { n: number };
+  if (count.n > 0) return;
+
+  const stamp = nowIso();
+  const insertMachine = db.prepare(`
+    INSERT INTO machines (
+      id, name, category, make_model, serial_no, current_hours, last_service_hours,
+      next_service_hours, loler_due_date, puwer_due_date, status, created_at, updated_at
+    ) VALUES (@id, @name, @category, @make_model, @serial_no, @current_hours, @last_service_hours,
+      @next_service_hours, @loler_due_date, @puwer_due_date, @status, @created_at, @updated_at)
+  `);
+  const insertDriver = db.prepare(`
+    INSERT INTO drivers (id, name, tickets_certs, primary_site, active, created_at)
+    VALUES (@id, @name, @tickets_certs, @primary_site, @active, @created_at)
+  `);
+  const insertAssign = db.prepare(
+    "INSERT INTO driver_machines (driver_id, machine_id) VALUES (?, ?)",
+  );
+  const insertItem = db.prepare(`
+    INSERT INTO check_items_master (category, item_order, check_item, critical_stop_work)
+    VALUES (?, ?, ?, ?)
+  `);
+  const insertCheck = db.prepare(`
+    INSERT INTO prestart_checks (
+      id, date_time, machine_id, driver_id, operator_name, engine_hours,
+      overall_status, defect_flagged, defect_severity, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertResult = db.prepare(`
+    INSERT INTO check_item_results (
+      check_id, master_item_id, item_order, check_item, result,
+      orange_note, red_severity, red_description, photo_url
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertDefect = db.prepare(`
+    INSERT INTO defects (
+      id, check_id, check_item_result_id, item_order, check_item, reported_date,
+      machine_id, reported_by, description, severity, status, resolved_date,
+      repair_cost_gbp, photo_url, rating
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertJob = db.prepare(`
+    INSERT INTO job_cost_log (
+      id, date, machine_id, job_site, hours_worked, fuel_cost_gbp,
+      repair_parts_gbp, fitter_labour_gbp, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const tx = db.transaction(() => {
+    for (const machine of SEED_MACHINES) {
+      insertMachine.run({
+        ...machine,
+        created_at: stamp,
+        updated_at: stamp,
+      });
+    }
+    for (const driver of SEED_DRIVERS) {
+      insertDriver.run({
+        id: driver.id,
+        name: driver.name,
+        tickets_certs: driver.tickets_certs,
+        primary_site: driver.primary_site,
+        active: driver.active ? 1 : 0,
+        created_at: stamp,
+      });
+      for (const machineId of driver.assigned_machine_ids) {
+        insertAssign.run(driver.id, machineId);
+      }
+    }
+    for (const item of SEED_CHECK_ITEMS) {
+      insertItem.run(item[0], item[1], item[2], item[3] ? 1 : 0);
+    }
+
+    const masterByCategory = new Map<string, CheckItemMaster[]>();
+    const masterRows = db
+      .prepare("SELECT * FROM check_items_master ORDER BY category, item_order")
+      .all() as Record<string, unknown>[];
+    for (const row of masterRows) {
+      const mapped: CheckItemMaster = {
+        id: Number(row.id),
+        category: String(row.category),
+        item_order: Number(row.item_order),
+        check_item: String(row.check_item),
+        critical_stop_work: asBool(row.critical_stop_work),
+      };
+      const list = masterByCategory.get(mapped.category) ?? [];
+      list.push(mapped);
+      masterByCategory.set(mapped.category, list);
+    }
+
+    const machineCategory = new Map(
+      SEED_MACHINES.map((machine) => [machine.id, machine.category]),
+    );
+
+    for (const check of SEED_CHECKS) {
+      insertCheck.run(
+        check.id,
+        check.date_time,
+        check.machine_id,
+        null,
+        check.operator_name,
+        check.engine_hours,
+        check.overall_status,
+        check.defect_flagged ? 1 : 0,
+        check.defect_severity,
+        check.notes,
+      );
+      const category = machineCategory.get(check.machine_id);
+      const items = category ? masterByCategory.get(category) ?? [] : [];
+      const flaggedOrder =
+        "flagged_item_order" in check ? check.flagged_item_order : undefined;
+      const flaggedResult =
+        "flagged_result" in check ? check.flagged_result : undefined;
+      const flaggedDescription =
+        "flagged_description" in check ? check.flagged_description : undefined;
+      for (const item of items) {
+        const isFlagged = flaggedOrder === item.item_order;
+        const result = isFlagged ? flaggedResult ?? "Green" : "Green";
+        insertResult.run(
+          check.id,
+          item.id,
+          item.item_order,
+          item.check_item,
+          result,
+          result === "Orange" ? flaggedDescription ?? check.notes : null,
+          result === "Red" ? check.defect_severity : null,
+          result === "Red" ? flaggedDescription ?? check.notes : null,
+          null,
+        );
+      }
+    }
+
+    for (const defect of SEED_DEFECTS) {
+      let resultId: number | null = null;
+      if (defect.check_id && defect.item_order != null) {
+        const row = db
+          .prepare(
+            "SELECT id FROM check_item_results WHERE check_id = ? AND item_order = ?",
+          )
+          .get(defect.check_id, defect.item_order) as { id: number } | undefined;
+        resultId = row?.id ?? null;
+      }
+      insertDefect.run(
+        defect.id,
+        defect.check_id,
+        resultId,
+        defect.item_order,
+        defect.check_item,
+        defect.reported_date,
+        defect.machine_id,
+        defect.reported_by,
+        defect.description,
+        defect.severity,
+        defect.status,
+        defect.resolved_date,
+        defect.repair_cost_gbp,
+        null,
+        defect.rating,
+      );
+    }
+
+    for (const job of SEED_JOBS) {
+      insertJob.run(
+        job.id,
+        job.date,
+        job.machine_id,
+        job.job_site,
+        job.hours_worked,
+        job.fuel_cost_gbp,
+        job.repair_parts_gbp,
+        job.fitter_labour_gbp,
+        job.notes,
+      );
+    }
+
+    db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").run(
+      "seeded_at",
+      stamp,
+    );
+    db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").run(
+      "company_name",
+      "KPH Plant Hire · Fife",
+    );
+  });
+
+  tx();
+}
+
+function ensureFleetExtensions(db: SqliteDb) {
+  const stamp = nowIso();
+  db.prepare(
+    "UPDATE machines SET vehicle_class = 'Plant' WHERE vehicle_class IS NULL OR vehicle_class = ''",
+  ).run();
+
+  const insertItem = db.prepare(`
+    INSERT OR IGNORE INTO check_items_master (category, item_order, check_item, critical_stop_work)
+    VALUES (?, ?, ?, ?)
+  `);
+  for (const item of SEED_CHECK_ITEMS) {
+    insertItem.run(item[0], item[1], item[2], item[3] ? 1 : 0);
+  }
+
+  const insertVehicle = db.prepare(`
+    INSERT OR IGNORE INTO machines (
+      id, name, vehicle_class, category, make_model, serial_no, registration,
+      current_hours, last_service_hours, next_service_hours, current_mileage,
+      loler_due_date, puwer_due_date, mot_due_date, service_due_date, pmi_due_date,
+      status, created_at, updated_at
+    ) VALUES (
+      @id, @name, @vehicle_class, @category, @make_model, @serial_no, @registration,
+      @current_hours, @last_service_hours, @next_service_hours, @current_mileage,
+      @loler_due_date, @puwer_due_date, @mot_due_date, @service_due_date, @pmi_due_date,
+      @status, @created_at, @updated_at
+    )
+  `);
+  for (const vehicle of SEED_ROAD_VEHICLES) {
+    insertVehicle.run({
+      ...vehicle,
+      created_at: stamp,
+      updated_at: stamp,
+    });
+  }
+
+  const assign = db.prepare(
+    "INSERT OR IGNORE INTO driver_machines (driver_id, machine_id) VALUES (?, ?)",
+  );
+  for (const driver of SEED_DRIVERS) {
+    const exists = db.prepare("SELECT id FROM drivers WHERE id = ?").get(driver.id);
+    if (!exists) continue;
+    for (const machineId of driver.assigned_machine_ids) {
+      const machine = db.prepare("SELECT id FROM machines WHERE id = ?").get(machineId);
+      if (machine) assign.run(driver.id, machineId);
+    }
+  }
+}
+
+export function getDb(): SqliteDb {
+  if (!globalForDb.yardcheckDb) {
+    const db = new Database(dbPath());
+    migrate(db);
+    seedIfEmpty(db);
+    ensureFleetExtensions(db);
+    globalForDb.yardcheckDb = db;
+  }
+  return globalForDb.yardcheckDb;
+}
+
+export function listMachines(): Machine[] {
+  return (
+    getDb()
+      .prepare(
+        "SELECT * FROM machines ORDER BY CASE vehicle_class WHEN 'Plant' THEN 0 WHEN 'Van' THEN 1 ELSE 2 END, id",
+      )
+      .all() as Record<string, unknown>[]
+  ).map(mapMachine);
+}
+
+export function getMachine(id: string): Machine | null {
+  const row = getDb().prepare("SELECT * FROM machines WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? mapMachine(row) : null;
+}
+
+export function createMachine(input: Omit<Machine, "created_at" | "updated_at">): Machine {
+  const stamp = nowIso();
+  getDb()
+    .prepare(
+      `INSERT INTO machines (
+        id, name, vehicle_class, category, make_model, serial_no, registration, current_hours, last_service_hours,
+        next_service_hours, current_mileage, loler_due_date, puwer_due_date, mot_due_date,
+        service_due_date, pmi_due_date, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.id,
+      input.name,
+      input.vehicle_class || vehicleClassForCategory(input.category),
+      input.category,
+      input.make_model,
+      input.serial_no,
+      input.registration,
+      input.current_hours,
+      input.last_service_hours,
+      input.next_service_hours,
+      input.current_mileage,
+      input.loler_due_date,
+      input.puwer_due_date,
+      input.mot_due_date,
+      input.service_due_date,
+      input.pmi_due_date,
+      input.status,
+      stamp,
+      stamp,
+    );
+  return getMachine(input.id)!;
+}
+
+export function updateMachine(
+  id: string,
+  patch: Partial<Omit<Machine, "id" | "created_at" | "updated_at">>,
+): Machine | null {
+  const current = getMachine(id);
+  if (!current) return null;
+  const next = { ...current, ...patch, updated_at: nowIso() };
+  getDb()
+    .prepare(
+      `UPDATE machines SET
+        name = ?, vehicle_class = ?, category = ?, make_model = ?, serial_no = ?, registration = ?,
+        current_hours = ?, last_service_hours = ?, next_service_hours = ?, current_mileage = ?,
+        loler_due_date = ?, puwer_due_date = ?, mot_due_date = ?, service_due_date = ?,
+        pmi_due_date = ?, status = ?, updated_at = ?
+      WHERE id = ?`,
+    )
+    .run(
+      next.name,
+      next.vehicle_class || vehicleClassForCategory(next.category),
+      next.category,
+      next.make_model,
+      next.serial_no,
+      next.registration,
+      next.current_hours,
+      next.last_service_hours,
+      next.next_service_hours,
+      next.current_mileage,
+      next.loler_due_date,
+      next.puwer_due_date,
+      next.mot_due_date,
+      next.service_due_date,
+      next.pmi_due_date,
+      next.status,
+      next.updated_at,
+      id,
+    );
+  return getMachine(id);
+}
+
+export function deleteMachine(id: string): { ok: boolean; error?: string } {
+  const checks = getDb()
+    .prepare("SELECT COUNT(*) AS n FROM prestart_checks WHERE machine_id = ?")
+    .get(id) as { n: number };
+  const jobs = getDb()
+    .prepare("SELECT COUNT(*) AS n FROM job_cost_log WHERE machine_id = ?")
+    .get(id) as { n: number };
+  const defects = getDb()
+    .prepare("SELECT COUNT(*) AS n FROM defects WHERE machine_id = ?")
+    .get(id) as { n: number };
+  if (checks.n + jobs.n + defects.n > 0) {
+    return {
+      ok: false,
+      error:
+        "This machine has check, defect or cost history. Set it to Stopped instead of deleting.",
+    };
+  }
+  const result = getDb().prepare("DELETE FROM machines WHERE id = ?").run(id);
+  return { ok: result.changes > 0 };
+}
+
+export function listDrivers(): Driver[] {
+  const db = getDb();
+  return (db.prepare("SELECT * FROM drivers ORDER BY id").all() as Record<string, unknown>[]).map(
+    (row) => mapDriver(db, row),
+  );
+}
+
+export function getDriver(id: string): Driver | null {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM drivers WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  return row ? mapDriver(db, row) : null;
+}
+
+export function createDriver(input: {
+  name: string;
+  tickets_certs: string;
+  primary_site: string;
+  assigned_machine_ids?: string[];
+}): Driver {
+  const db = getDb();
+  const id = nextPrefixedId(db, "drivers", "DRV-", 2);
+  db.prepare(
+    `INSERT INTO drivers (id, name, tickets_certs, primary_site, active, created_at)
+     VALUES (?, ?, ?, ?, 1, ?)`,
+  ).run(id, input.name, input.tickets_certs, input.primary_site, nowIso());
+  setDriverMachines(id, input.assigned_machine_ids ?? []);
+  return getDriver(id)!;
+}
+
+export function updateDriver(
+  id: string,
+  patch: Partial<Pick<Driver, "name" | "tickets_certs" | "primary_site" | "active">>,
+): Driver | null {
+  const current = getDriver(id);
+  if (!current) return null;
+  getDb()
+    .prepare(
+      `UPDATE drivers SET name = ?, tickets_certs = ?, primary_site = ?, active = ? WHERE id = ?`,
+    )
+    .run(
+      patch.name ?? current.name,
+      patch.tickets_certs ?? current.tickets_certs,
+      patch.primary_site ?? current.primary_site,
+      (patch.active ?? current.active) ? 1 : 0,
+      id,
+    );
+  return getDriver(id);
+}
+
+export function setDriverMachines(driverId: string, machineIds: string[]): Driver | null {
+  const db = getDb();
+  if (!getDriver(driverId)) return null;
+  const tx = db.transaction(() => {
+    db.prepare("DELETE FROM driver_machines WHERE driver_id = ?").run(driverId);
+    const insert = db.prepare(
+      "INSERT INTO driver_machines (driver_id, machine_id) VALUES (?, ?)",
+    );
+    for (const machineId of machineIds) {
+      if (getMachine(machineId)) insert.run(driverId, machineId);
+    }
+  });
+  tx();
+  return getDriver(driverId);
+}
+
+export function listCheckItems(category?: string): CheckItemMaster[] {
+  const db = getDb();
+  const rows = (
+    category
+      ? db
+          .prepare(
+            "SELECT * FROM check_items_master WHERE category = ? ORDER BY item_order",
+          )
+          .all(category)
+      : db
+          .prepare("SELECT * FROM check_items_master ORDER BY category, item_order")
+          .all()
+  ) as Record<string, unknown>[];
+  return rows.map((row) => ({
+    id: Number(row.id),
+    category: String(row.category),
+    item_order: Number(row.item_order),
+    check_item: String(row.check_item),
+    critical_stop_work: asBool(row.critical_stop_work),
+  }));
+}
+
+export function listChecks(limit = 50): PrestartCheck[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT c.*, m.name AS machine_name, m.category AS machine_category,
+              m.vehicle_class AS machine_vehicle_class
+       FROM prestart_checks c
+       JOIN machines m ON m.id = c.machine_id
+       ORDER BY c.date_time DESC
+       LIMIT ?`,
+    )
+    .all(limit) as Record<string, unknown>[];
+  return rows.map(mapCheck);
+}
+
+export function getCheck(id: string): PrestartCheckDetail | null {
+  const row = getDb()
+    .prepare(
+      `SELECT c.*, m.name AS machine_name, m.category AS machine_category,
+              m.vehicle_class AS machine_vehicle_class
+       FROM prestart_checks c
+       JOIN machines m ON m.id = c.machine_id
+       WHERE c.id = ?`,
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const items = (
+    getDb()
+      .prepare(
+        "SELECT * FROM check_item_results WHERE check_id = ? ORDER BY item_order",
+      )
+      .all(id) as Record<string, unknown>[]
+  ).map(mapItem);
+  return { ...mapCheck(row), items };
+}
+
+export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
+  const db = getDb();
+  const machine = getMachine(payload.machine_id);
+  if (!machine) {
+    throw new Error("Machine not found");
+  }
+  if (!payload.operator_name?.trim()) {
+    throw new Error("Operator name is required");
+  }
+  if (!Number.isFinite(payload.engine_hours) || payload.engine_hours < 0) {
+    throw new Error(
+      isRoadVehicle(machine.vehicle_class)
+        ? "Odometer reading must be a valid number"
+        : "Engine hours must be a valid number",
+    );
+  }
+  const master = listCheckItems(machine.category);
+  if (payload.items.length !== master.length) {
+    throw new Error("Every check item on this machine's sheet must be answered");
+  }
+
+  const byOrder = new Map(payload.items.map((item) => [item.item_order, item]));
+  for (const item of master) {
+    const answer = byOrder.get(item.item_order);
+    if (!answer) throw new Error(`Missing answer for item ${item.item_order}`);
+    if (!["Green", "Orange", "Red", "NA"].includes(answer.result)) {
+      throw new Error(`Invalid result for item ${item.item_order}`);
+    }
+    if (answer.result === "Orange" && !answer.orange_note?.trim()) {
+      throw new Error(`Orange item ${item.item_order} needs a watchlist note`);
+    }
+    if (answer.result === "Red") {
+      if (!answer.red_description?.trim()) {
+        throw new Error(`Red item ${item.item_order} needs a defect description`);
+      }
+      if (
+        answer.red_severity !== "Safe to use" &&
+        answer.red_severity !== "Stop work immediately"
+      ) {
+        throw new Error(`Red item ${item.item_order} needs a severity`);
+      }
+    }
+  }
+
+  const hasStop = payload.items.some(
+    (item) => item.result === "Red" && item.red_severity === "Stop work immediately",
+  );
+  const hasRed = payload.items.some((item) => item.result === "Red");
+  const hasOrange = payload.items.some((item) => item.result === "Orange");
+  const overall = hasRed ? "Red" : hasOrange ? "Orange" : "Green";
+  const worstSeverity = hasStop
+    ? "Stop work immediately"
+    : hasRed
+      ? "Safe to use"
+      : null;
+
+  const checkId = nextPrefixedId(db, "prestart_checks", "CHK-", 4);
+  const stamp = nowIso();
+
+  const tx = db.transaction(() => {
+    db.prepare(
+      `INSERT INTO prestart_checks (
+        id, date_time, machine_id, driver_id, operator_name, engine_hours,
+        overall_status, defect_flagged, defect_severity, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      checkId,
+      stamp,
+      payload.machine_id,
+      payload.driver_id ?? null,
+      payload.operator_name.trim(),
+      payload.engine_hours,
+      overall,
+      hasRed ? 1 : 0,
+      worstSeverity,
+      payload.notes?.trim() || null,
+    );
+
+    const insertResult = db.prepare(`
+      INSERT INTO check_item_results (
+        check_id, master_item_id, item_order, check_item, result,
+        orange_note, red_severity, red_description, photo_url
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const insertDefect = db.prepare(`
+      INSERT INTO defects (
+        id, check_id, check_item_result_id, item_order, check_item, reported_date,
+        machine_id, reported_by, description, severity, status, resolved_date,
+        repair_cost_gbp, photo_url, rating
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Open', NULL, NULL, ?, ?)
+    `);
+
+    for (const item of master) {
+      const answer = byOrder.get(item.item_order)!;
+      const photo =
+        answer.result === "Green" || answer.result === "NA"
+          ? null
+          : answer.photo_url?.trim() || null;
+      const info = insertResult.run(
+        checkId,
+        item.id,
+        item.item_order,
+        item.check_item,
+        answer.result,
+        answer.result === "Orange" ? answer.orange_note?.trim() || null : null,
+        answer.result === "Red" ? answer.red_severity : null,
+        answer.result === "Red" ? answer.red_description?.trim() || null : null,
+        photo,
+      );
+      if (answer.result === "Red" || answer.result === "Orange") {
+        const defectId = nextPrefixedId(db, "defects", "DEF-", 3);
+        insertDefect.run(
+          defectId,
+          checkId,
+          Number(info.lastInsertRowid),
+          item.item_order,
+          item.check_item,
+          stamp,
+          payload.machine_id,
+          payload.operator_name.trim(),
+          answer.result === "Red"
+            ? answer.red_description!.trim()
+            : answer.orange_note!.trim(),
+          answer.result === "Red" ? answer.red_severity : "Safe to use",
+          photo,
+          answer.result === "Red" ? "Red" : "Orange",
+        );
+      }
+    }
+
+    if (isRoadVehicle(machine.vehicle_class)) {
+      db.prepare(
+        "UPDATE machines SET current_mileage = ?, status = ?, updated_at = ? WHERE id = ?",
+      ).run(
+        payload.engine_hours,
+        hasStop ? "Stopped" : machine.status,
+        stamp,
+        payload.machine_id,
+      );
+    } else {
+      db.prepare(
+        "UPDATE machines SET current_hours = ?, status = ?, updated_at = ? WHERE id = ?",
+      ).run(
+        payload.engine_hours,
+        hasStop ? "Stopped" : machine.status,
+        stamp,
+        payload.machine_id,
+      );
+    }
+  });
+
+  tx();
+  return getCheck(checkId)!;
+}
+
+export function listDefects(filters?: {
+  rating?: "Red" | "Orange";
+  status?: "Open" | "Resolved";
+}): Defect[] {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (filters?.rating) {
+    clauses.push("d.rating = ?");
+    params.push(filters.rating);
+  }
+  if (filters?.status) {
+    clauses.push("d.status = ?");
+    params.push(filters.status);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const rows = getDb()
+    .prepare(
+      `SELECT d.*, m.name AS machine_name
+       FROM defects d
+       JOIN machines m ON m.id = d.machine_id
+       ${where}
+       ORDER BY d.reported_date DESC, d.id DESC`,
+    )
+    .all(...params) as Record<string, unknown>[];
+  return rows.map(mapDefect);
+}
+
+export function resolveDefect(
+  id: string,
+  repairCost?: number | null,
+): Defect | null {
+  const db = getDb();
+  const row = db.prepare("SELECT * FROM defects WHERE id = ?").get(id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row) return null;
+  const stamp = todayDate();
+  db.prepare(
+    `UPDATE defects SET status = 'Resolved', resolved_date = ?, repair_cost_gbp = ? WHERE id = ?`,
+  ).run(stamp, repairCost ?? row.repair_cost_gbp ?? null, id);
+
+  if (row.rating === "Red" && row.severity === "Stop work immediately") {
+    const remaining = db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM defects
+         WHERE machine_id = ? AND status = 'Open' AND rating = 'Red'
+           AND severity = 'Stop work immediately'`,
+      )
+      .get(String(row.machine_id)) as { n: number };
+    if (remaining.n === 0) {
+      db.prepare(
+        "UPDATE machines SET status = 'In service', updated_at = ? WHERE id = ?",
+      ).run(nowIso(), String(row.machine_id));
+    }
+  }
+
+  const updated = db
+    .prepare(
+      `SELECT d.*, m.name AS machine_name
+       FROM defects d JOIN machines m ON m.id = d.machine_id
+       WHERE d.id = ?`,
+    )
+    .get(id) as Record<string, unknown>;
+  return mapDefect(updated);
+}
+
+export function listJobs(): JobCost[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT j.*, m.name AS machine_name
+       FROM job_cost_log j
+       JOIN machines m ON m.id = j.machine_id
+       ORDER BY j.date DESC, j.id DESC`,
+    )
+    .all() as Record<string, unknown>[];
+  return rows.map(mapJob);
+}
+
+export function createJob(input: {
+  date: string;
+  machine_id: string;
+  job_site: string;
+  hours_worked: number;
+  fuel_cost_gbp: number;
+  repair_parts_gbp: number;
+  fitter_labour_gbp: number;
+  notes?: string | null;
+}): JobCost {
+  if (!getMachine(input.machine_id)) throw new Error("Machine not found");
+  const db = getDb();
+  const id = nextPrefixedId(db, "job_cost_log", "JOB-", 3);
+  db.prepare(
+    `INSERT INTO job_cost_log (
+      id, date, machine_id, job_site, hours_worked, fuel_cost_gbp,
+      repair_parts_gbp, fitter_labour_gbp, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    input.date,
+    input.machine_id,
+    input.job_site,
+    input.hours_worked,
+    input.fuel_cost_gbp,
+    input.repair_parts_gbp,
+    input.fitter_labour_gbp,
+    input.notes ?? null,
+  );
+  return listJobs().find((job) => job.id === id)!;
+}
+
+export function costingSummary(): {
+  jobs: JobCost[];
+  by_machine: MachineCostSummary[];
+  totals: MachineCostSummary;
+} {
+  const jobs = listJobs();
+  const machines = listMachines();
+  const by_machine = machines.map((machine) => {
+    const rows = jobs.filter((job) => job.machine_id === machine.id);
+    const hours = rows.reduce((sum, job) => sum + job.hours_worked, 0);
+    const fuel = rows.reduce((sum, job) => sum + job.fuel_cost_gbp, 0);
+    const parts = rows.reduce((sum, job) => sum + job.repair_parts_gbp, 0);
+    const labour = rows.reduce((sum, job) => sum + job.fitter_labour_gbp, 0);
+    const total = fuel + parts + labour;
+    return {
+      machine_id: machine.id,
+      machine_name: machine.name,
+      hours_worked: hours,
+      fuel_cost_gbp: fuel,
+      repair_parts_gbp: parts,
+      fitter_labour_gbp: labour,
+      total_cost_gbp: total,
+      cost_per_hour: hours > 0 ? total / hours : null,
+    };
+  });
+  const hours = by_machine.reduce((sum, row) => sum + row.hours_worked, 0);
+  const fuel = by_machine.reduce((sum, row) => sum + row.fuel_cost_gbp, 0);
+  const parts = by_machine.reduce((sum, row) => sum + row.repair_parts_gbp, 0);
+  const labour = by_machine.reduce((sum, row) => sum + row.fitter_labour_gbp, 0);
+  const total = fuel + parts + labour;
+  return {
+    jobs,
+    by_machine,
+    totals: {
+      machine_id: "ALL",
+      machine_name: "All fleet",
+      hours_worked: hours,
+      fuel_cost_gbp: fuel,
+      repair_parts_gbp: parts,
+      fitter_labour_gbp: labour,
+      total_cost_gbp: total,
+      cost_per_hour: hours > 0 ? total / hours : null,
+    },
+  };
+}
+
+function daysUntil(dateStr: string, today: Date): number {
+  const due = new Date(`${dateStr}T00:00:00`);
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return Math.round((due.getTime() - start.getTime()) / 86400000);
+}
+
+function dateBucket(days: number): ComplianceAlert["bucket"] | null {
+  if (days < 0) return "overdue";
+  if (days <= 7) return "due_7";
+  if (days <= 14) return "due_14";
+  if (days <= 30) return "due_30";
+  return null;
+}
+
+function hoursBucket(remaining: number): ComplianceAlert["bucket"] | null {
+  if (remaining <= 0) return "overdue";
+  if (remaining <= 56) return "due_7";
+  if (remaining <= 112) return "due_14";
+  if (remaining <= 240) return "due_30";
+  return null;
+}
+
+export function listComplianceAlerts(): ComplianceAlert[] {
+  const today = new Date();
+  const alerts: ComplianceAlert[] = [];
+  for (const machine of listMachines()) {
+    if (machine.vehicle_class === "Plant" && machine.loler_due_date) {
+      const days = daysUntil(machine.loler_due_date, today);
+      const bucket = dateBucket(days);
+      if (bucket) {
+        alerts.push({
+          machine_id: machine.id,
+          machine_name: machine.name,
+          kind: "LOLER",
+          bucket,
+          due_label: machine.loler_due_date,
+          detail:
+            days < 0
+              ? `LOLER overdue by ${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"}`
+              : `LOLER due in ${days} day${days === 1 ? "" : "s"}`,
+        });
+      }
+    }
+    if (machine.vehicle_class === "Plant" && machine.puwer_due_date) {
+      const days = daysUntil(machine.puwer_due_date, today);
+      const bucket = dateBucket(days);
+      if (bucket) {
+        alerts.push({
+          machine_id: machine.id,
+          machine_name: machine.name,
+          kind: "PUWER",
+          bucket,
+          due_label: machine.puwer_due_date,
+          detail:
+            days < 0
+              ? `PUWER overdue by ${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"}`
+              : `PUWER due in ${days} day${days === 1 ? "" : "s"}`,
+        });
+      }
+    }
+    if (machine.vehicle_class === "Plant") {
+      const remaining = machine.next_service_hours - machine.current_hours;
+      const bucket = hoursBucket(remaining);
+      if (bucket) {
+        alerts.push({
+          machine_id: machine.id,
+          machine_name: machine.name,
+          kind: "SERVICE",
+          bucket,
+          due_label: `${machine.next_service_hours} h`,
+          detail:
+            remaining <= 0
+              ? `Service overdue by ${Math.abs(remaining)} hours`
+              : `Service due in ${remaining} hours`,
+        });
+      }
+    } else {
+      const dateAlerts: { kind: ComplianceAlert["kind"]; date: string | null; label: string }[] = [
+        { kind: "MOT", date: machine.mot_due_date, label: "MOT" },
+        { kind: "SERVICE", date: machine.service_due_date, label: "Service" },
+        { kind: "PMI", date: machine.pmi_due_date, label: "6-weekly PMI" },
+      ];
+      for (const item of dateAlerts) {
+        if (!item.date) continue;
+        const days = daysUntil(item.date, today);
+        const bucket = dateBucket(days);
+        if (!bucket) continue;
+        alerts.push({
+          machine_id: machine.id,
+          machine_name: machine.name,
+          kind: item.kind,
+          bucket,
+          due_label: item.date,
+          detail:
+            days < 0
+              ? `${item.label} overdue by ${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"}`
+              : `${item.label} due in ${days} day${days === 1 ? "" : "s"}`,
+        });
+      }
+    }
+  }
+  const order = { overdue: 0, due_7: 1, due_14: 2, due_30: 3 };
+  return alerts.sort(
+    (a, b) => order[a.bucket] - order[b.bucket] || a.machine_id.localeCompare(b.machine_id),
+  );
+}
+
+function machineIsCompliant(machine: Machine, alerts: ComplianceAlert[]): boolean {
+  if (machine.status === "Stopped") return false;
+  return !alerts.some(
+    (alert) => alert.machine_id === machine.id && alert.bucket === "overdue",
+  );
+}
+
+export function dashboardStats(): DashboardStats {
+  const machines = listMachines();
+  const alerts = listComplianceAlerts();
+  const openRed = listDefects({ rating: "Red", status: "Open" });
+  const orange = listDefects({ rating: "Orange", status: "Open" });
+  const compliant = machines.filter((machine) => machineIsCompliant(machine, alerts)).length;
+  const month = todayDate().slice(0, 7);
+  const monthly = listJobs()
+    .filter((job) => job.date.startsWith(month))
+    .reduce((sum, job) => sum + job.repair_parts_gbp + job.fitter_labour_gbp, 0);
+  const resolvedThisMonth = listDefects({ status: "Resolved" })
+    .filter((defect) => (defect.resolved_date ?? "").startsWith(month))
+    .reduce((sum, defect) => sum + (defect.repair_cost_gbp ?? 0), 0);
+
+  return {
+    fleet_count: machines.length,
+    in_service_count: machines.filter((machine) => machine.status === "In service").length,
+    stopped_count: machines.filter((machine) => machine.status === "Stopped").length,
+    compliance_pct: machines.length
+      ? Math.round((compliant / machines.length) * 100)
+      : 100,
+    open_red_defects: openRed.length,
+    orange_watchlist: orange.length,
+    loler_overdue: alerts.filter((alert) => alert.kind === "LOLER" && alert.bucket === "overdue")
+      .length,
+    loler_due_soon: alerts.filter(
+      (alert) =>
+        alert.kind === "LOLER" &&
+        (alert.bucket === "due_7" || alert.bucket === "due_14" || alert.bucket === "due_30"),
+    ).length,
+    monthly_maintenance_spend: monthly + resolvedThisMonth,
+    recent_checks: listChecks(8),
+  };
+}
+
+export function createSubscription(input: {
+  plan_id: string;
+  email: string;
+  company_name?: string;
+  mode: string;
+  status: string;
+}) {
+  const stamp = nowIso();
+  const info = getDb()
+    .prepare(
+      `INSERT INTO subscriptions (plan_id, email, company_name, status, mode, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.plan_id,
+      input.email,
+      input.company_name ?? null,
+      input.status,
+      input.mode,
+      stamp,
+    );
+  return {
+    id: Number(info.lastInsertRowid),
+    ...input,
+    created_at: stamp,
+  };
+}
+
+export function latestSubscription() {
+  return (
+    (getDb()
+      .prepare("SELECT * FROM subscriptions ORDER BY id DESC LIMIT 1")
+      .get() as Record<string, unknown> | undefined) ?? null
+  );
+}

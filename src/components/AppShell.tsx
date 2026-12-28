@@ -1,0 +1,151 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState } from "react";
+
+const NAV = [
+  { href: "/", label: "Dashboard", short: "Home" },
+  { href: "/check", label: "Check sheet", short: "Check" },
+  { href: "/fleet", label: "Fleet", short: "Fleet" },
+  { href: "/defects", label: "Defects", short: "Defects" },
+  { href: "/drivers", label: "Drivers", short: "Drivers" },
+  { href: "/compliance", label: "LOLER / PUWER", short: "Alerts" },
+  { href: "/costing", label: "Job costing", short: "Costs" },
+  { href: "/pricing", label: "Pricing", short: "Plans" },
+];
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const operatorMode = pathname === "/operator" || pathname.startsWith("/operator/");
+
+  const isActive = (href: string) =>
+    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+
+  if (operatorMode) {
+    return (
+      <div className="min-h-screen bg-[var(--paper)]">
+        <header className="no-print sticky top-0 z-30 bg-[var(--slate)] text-white px-4 py-3 flex items-center justify-between gap-3">
+          <Link href="/operator">
+            <div className="display text-2xl leading-none text-[var(--amber-2)]">YARDCHECK</div>
+            <div className="text-[11px] text-white/70">Operator Mode</div>
+          </Link>
+          <Link href="/" className="yard-btn yard-btn-ghost !min-h-10 !py-2 text-sm !text-[var(--ink)]">
+            Owner view
+          </Link>
+        </header>
+        <main className="px-4 py-5 sm:px-6 max-w-3xl mx-auto pb-10">{children}</main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen lg:grid lg:grid-cols-[260px_1fr]">
+      <aside className="no-print hidden lg:flex lg:flex-col bg-[var(--slate)] text-white min-h-screen sticky top-0">
+        <div className="px-6 py-6 border-b border-white/10">
+          <Link href="/" className="block">
+            <div className="display text-3xl leading-none text-[var(--amber-2)]">YARDCHECK</div>
+            <div className="mt-2 text-sm text-white/70">KPH Plant Hire · Fife</div>
+          </Link>
+        </div>
+        <div className="px-3 pt-3">
+          <Link
+            href="/operator"
+            className="block rounded-xl bg-[var(--amber)] px-4 py-3 font-extrabold text-[#1a1206]"
+          >
+            Operator Mode
+          </Link>
+        </div>
+        <nav className="flex-1 p-3 space-y-1">
+          {NAV.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`block rounded-xl px-4 py-3 font-semibold ${
+                isActive(item.href)
+                  ? "bg-white/15 text-white"
+                  : "text-white/85 hover:bg-white/10"
+              }`}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+        <div className="p-5 text-xs text-white/55">
+          Pre-start · LOLER · PUWER · job cost
+        </div>
+      </aside>
+
+      <div className="min-w-0 pb-24 lg:pb-8">
+        <header className="no-print sticky top-0 z-30 bg-[var(--slate)] text-white px-4 py-3 flex items-center justify-between gap-2">
+          <Link href="/" className="lg:hidden">
+            <div className="display text-2xl leading-none text-[var(--amber-2)]">YARDCHECK</div>
+            <div className="text-[11px] text-white/70">Plant yard · Fife</div>
+          </Link>
+          <div className="hidden lg:block text-sm text-white/70">Owner / workshop</div>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/operator"
+              className="yard-btn yard-btn-primary !min-h-10 !py-2 text-sm"
+            >
+              Operator Mode
+            </Link>
+          </div>
+        </header>
+        <main className="px-4 py-5 sm:px-6 lg:px-8 max-w-6xl">{children}</main>
+      </div>
+
+      <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--slate)] text-white border-t border-white/10">
+        <div className="grid grid-cols-5">
+          {NAV.slice(0, 4).map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`py-3 text-center text-xs font-bold ${
+                isActive(item.href) ? "text-[var(--amber-2)]" : "text-white/75"
+              }`}
+            >
+              {item.short}
+            </Link>
+          ))}
+          <button
+            type="button"
+            onClick={() => setMoreOpen((open) => !open)}
+            className="py-3 text-center text-xs font-bold text-white/75"
+          >
+            More
+          </button>
+        </div>
+        {moreOpen && (
+          <div className="grid grid-cols-2 gap-2 p-3 border-t border-white/10 bg-[var(--slate-2)]">
+            <Link
+              href="/operator"
+              onClick={() => setMoreOpen(false)}
+              className="rounded-xl bg-[var(--amber)] px-3 py-3 text-sm font-extrabold text-[#1a1206]"
+            >
+              Operator Mode
+            </Link>
+            {NAV.slice(4).map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setMoreOpen(false)}
+                className="rounded-xl bg-white/5 px-3 py-3 text-sm font-semibold"
+              >
+                {item.label}
+              </Link>
+            ))}
+            <Link
+              href="/checks"
+              onClick={() => setMoreOpen(false)}
+              className="rounded-xl bg-white/5 px-3 py-3 text-sm font-semibold"
+            >
+              Check history
+            </Link>
+          </div>
+        )}
+      </nav>
+    </div>
+  );
+}

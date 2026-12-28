@@ -1,0 +1,197 @@
+@import "tailwindcss";
+
+:root {
+  --ink: #12202b;
+  --ink-soft: #3b4b58;
+  --paper: #f3efe4;
+  --paper-2: #fffdf8;
+  --line: #d7d0c2;
+  --slate: #1b2c38;
+  --slate-2: #243847;
+  --amber: #d97706;
+  --amber-2: #f59e0b;
+  --green: #157a3a;
+  --green-bg: #e5f6ea;
+  --orange: #c2410c;
+  --orange-bg: #ffedd5;
+  --red: #b42318;
+  --red-bg: #fee4e2;
+  --na: #5b6770;
+}
+
+@theme inline {
+  --color-ink: var(--ink);
+  --color-paper: var(--paper);
+  --font-sans: var(--font-source);
+  --font-display: var(--font-barlow);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(circle at top left, rgba(217, 119, 6, 0.08), transparent 28%),
+    linear-gradient(180deg, #efe8d8 0%, var(--paper) 180px);
+  color: var(--ink);
+  font-family: var(--font-source), "Segoe UI", sans-serif;
+}
+
+h1,
+h2,
+h3,
+.display {
+  font-family: var(--font-barlow), Impact, sans-serif;
+  letter-spacing: 0.02em;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+a {
+  color: inherit;
+}
+
+.yard-card {
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 10px 24px rgba(18, 32, 43, 0.06);
+}
+
+.yard-input {
+  width: 100%;
+  min-height: 48px;
+  border: 1.5px solid #c9c1b2;
+  border-radius: 12px;
+  background: white;
+  padding: 0.7rem 0.85rem;
+  color: var(--ink);
+}
+
+.yard-input:focus {
+  outline: 3px solid rgba(217, 119, 6, 0.35);
+  border-color: var(--amber);
+}
+
+.yard-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 48px;
+  padding: 0.7rem 1rem;
+  border-radius: 12px;
+  border: 0;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.yard-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.yard-btn-primary {
+  background: var(--amber);
+  color: #1a1206;
+}
+
+.yard-btn-dark {
+  background: var(--slate);
+  color: white;
+}
+
+.yard-btn-ghost {
+  background: white;
+  color: var(--ink);
+  border: 1.5px solid var(--line);
+}
+
+.yard-btn-danger {
+  background: var(--red);
+  color: white;
+}
+
+.traffic {
+  min-height: 46px;
+  border-radius: 12px;
+  border: 2px solid transparent;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.traffic-green {
+  background: #e8f7ec;
+  color: #0f5c2c;
+  border-color: #9fd4ae;
+}
+
+.traffic-green.active {
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
+}
+
+.traffic-orange {
+  background: #fff1e4;
+  color: #9a3412;
+  border-color: #fdba74;
+}
+
+.traffic-orange.active {
+  background: #ea580c;
+  color: white;
+  border-color: #ea580c;
+}
+
+.traffic-red {
+  background: #fdecea;
+  color: #9f1d14;
+  border-color: #f0a8a2;
+}
+
+.traffic-red.active {
+  background: var(--red);
+  color: white;
+  border-color: var(--red);
+}
+
+.traffic-na {
+  background: #eef1f3;
+  color: #3f4b53;
+  border-color: #c5ced4;
+}
+
+.traffic-na.active {
+  background: #52606a;
+  color: white;
+  border-color: #52606a;
+}
+
+@media print {
+  body {
+    background: white;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+}

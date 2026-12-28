@@ -1,0 +1,228 @@
+export type MachineStatus = "In service" | "Stopped";
+export type CheckResult = "Green" | "Orange" | "Red" | "NA";
+export type OverallStatus = "Green" | "Orange" | "Red";
+export type DefectRating = "Red" | "Orange";
+export type DefectSeverity = "Safe to use" | "Stop work immediately";
+export type DefectStatus = "Open" | "Resolved";
+export type VehicleClass = "Plant" | "Van" | "Lorry";
+export type MachineCategory =
+  | "360° Excavator"
+  | "Site Dumper"
+  | "Telehandler"
+  | "Ride-on Roller"
+  | "Van"
+  | "Lorry";
+
+export const VEHICLE_CLASSES: VehicleClass[] = ["Plant", "Van", "Lorry"];
+
+export const MACHINE_CATEGORIES: MachineCategory[] = [
+  "360° Excavator",
+  "Site Dumper",
+  "Telehandler",
+  "Ride-on Roller",
+  "Van",
+  "Lorry",
+];
+
+export const PLANT_CATEGORIES: MachineCategory[] = [
+  "360° Excavator",
+  "Site Dumper",
+  "Telehandler",
+  "Ride-on Roller",
+];
+
+export function vehicleClassForCategory(category: string): VehicleClass {
+  if (category === "Van") return "Van";
+  if (category === "Lorry") return "Lorry";
+  return "Plant";
+}
+
+export function isRoadVehicle(vehicleClass: string | null | undefined): boolean {
+  return vehicleClass === "Van" || vehicleClass === "Lorry";
+}
+
+export interface Machine {
+  id: string;
+  name: string;
+  vehicle_class: VehicleClass;
+  category: MachineCategory;
+  make_model: string;
+  serial_no: string;
+  registration: string | null;
+  current_hours: number;
+  last_service_hours: number;
+  next_service_hours: number;
+  current_mileage: number | null;
+  loler_due_date: string | null;
+  puwer_due_date: string | null;
+  mot_due_date: string | null;
+  service_due_date: string | null;
+  pmi_due_date: string | null;
+  status: MachineStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Driver {
+  id: string;
+  name: string;
+  tickets_certs: string;
+  primary_site: string;
+  active: boolean;
+  created_at: string;
+  assigned_machine_ids: string[];
+}
+
+export interface CheckItemMaster {
+  id: number;
+  category: string;
+  item_order: number;
+  check_item: string;
+  critical_stop_work: boolean;
+}
+
+export interface CheckItemResult {
+  id: number;
+  check_id: string;
+  master_item_id: number | null;
+  item_order: number;
+  check_item: string;
+  result: CheckResult;
+  orange_note: string | null;
+  red_severity: DefectSeverity | null;
+  red_description: string | null;
+  photo_url: string | null;
+}
+
+export interface PrestartCheck {
+  id: string;
+  date_time: string;
+  machine_id: string;
+  driver_id: string | null;
+  operator_name: string;
+  engine_hours: number;
+  overall_status: OverallStatus;
+  defect_flagged: boolean;
+  defect_severity: DefectSeverity | null;
+  notes: string | null;
+  machine_name?: string;
+  machine_category?: string;
+  machine_vehicle_class?: VehicleClass;
+}
+
+export interface PrestartCheckDetail extends PrestartCheck {
+  items: CheckItemResult[];
+}
+
+export interface Defect {
+  id: string;
+  check_id: string | null;
+  check_item_result_id: number | null;
+  item_order: number | null;
+  check_item: string | null;
+  reported_date: string;
+  machine_id: string;
+  reported_by: string;
+  description: string;
+  severity: DefectSeverity;
+  status: DefectStatus;
+  resolved_date: string | null;
+  repair_cost_gbp: number | null;
+  photo_url: string | null;
+  rating: DefectRating;
+  machine_name?: string;
+}
+
+export interface JobCost {
+  id: string;
+  date: string;
+  machine_id: string;
+  job_site: string;
+  hours_worked: number;
+  fuel_cost_gbp: number;
+  repair_parts_gbp: number;
+  fitter_labour_gbp: number;
+  total_cost_gbp: number;
+  notes: string | null;
+  machine_name?: string;
+}
+
+export interface MachineCostSummary {
+  machine_id: string;
+  machine_name: string;
+  hours_worked: number;
+  fuel_cost_gbp: number;
+  repair_parts_gbp: number;
+  fitter_labour_gbp: number;
+  total_cost_gbp: number;
+  cost_per_hour: number | null;
+}
+
+export type AlertKind = "LOLER" | "PUWER" | "SERVICE" | "MOT" | "PMI";
+export type AlertBucket = "overdue" | "due_7" | "due_14" | "due_30";
+
+export interface ComplianceAlert {
+  machine_id: string;
+  machine_name: string;
+  kind: AlertKind;
+  bucket: AlertBucket;
+  due_label: string;
+  detail: string;
+}
+
+export interface DashboardStats {
+  fleet_count: number;
+  in_service_count: number;
+  stopped_count: number;
+  compliance_pct: number;
+  open_red_defects: number;
+  orange_watchlist: number;
+  loler_overdue: number;
+  loler_due_soon: number;
+  monthly_maintenance_spend: number;
+  recent_checks: PrestartCheck[];
+}
+
+export interface CheckSubmitItem {
+  master_item_id: number;
+  item_order: number;
+  check_item: string;
+  result: CheckResult;
+  orange_note?: string;
+  red_severity?: DefectSeverity;
+  red_description?: string;
+  photo_url?: string;
+}
+
+export interface CheckSubmitPayload {
+  machine_id: string;
+  driver_id?: string | null;
+  operator_name: string;
+  engine_hours: number;
+  notes?: string;
+  items: CheckSubmitItem[];
+}
+
+export const PLANS = [
+  {
+    id: "yard-10",
+    name: "Yard",
+    price_gbp: 29,
+    machine_limit: 10,
+    blurb: "Owner-operators and small Fife yards.",
+  },
+  {
+    id: "fleet-30",
+    name: "Fleet",
+    price_gbp: 49,
+    machine_limit: 30,
+    blurb: "Growing plant hire firms covering several sites.",
+  },
+  {
+    id: "contractor-75",
+    name: "Contractor",
+    price_gbp: 79,
+    machine_limit: 75,
+    blurb: "Groundworks contractors running a mixed fleet.",
+  },
+] as const;
