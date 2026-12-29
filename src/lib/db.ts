@@ -110,6 +110,8 @@ function mapMachine(row: Record<string, unknown>): Machine {
       row.next_service_reading == null ? null : Number(row.next_service_reading),
     usage_unit: ((row.usage_unit as UsageUnit | null) ?? null) as UsageUnit | null,
     status: row.status as Machine["status"],
+    setup_status: (row.setup_status as Machine["setup_status"]) || "confirmed",
+    setup_guess: (row.setup_guess as string | null) ?? null,
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
   };
@@ -560,6 +562,20 @@ function ensurePhase2Schema(db: SqliteDb) {
   db.prepare(
     "UPDATE defects SET workflow_status = 'reported' WHERE status = 'Open' AND (workflow_status IS NULL OR workflow_status = '')",
   ).run();
+  addColumn(db, "machines", "setup_status", "TEXT NOT NULL DEFAULT 'confirmed'");
+  addColumn(db, "machines", "setup_guess", "TEXT");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS machine_setup_learning (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      machine_id TEXT NOT NULL,
+      photo_url TEXT,
+      guess_json TEXT NOT NULL,
+      confirmed_json TEXT,
+      corrected INTEGER NOT NULL DEFAULT 0,
+      actor_role TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
 }
 
 function ensureCheckColumns(db: SqliteDb) {
@@ -1298,6 +1314,42 @@ export function listMachines(): Machine[] {
   );
 }
 
+export function recordSetupLearning(input: {
+  machineId: string;
+  photoUrl?: string | null;
+  guess: unknown;
+  confirmed?: unknown;
+  corrected: boolean;
+  actorRole: string;
+}): void {
+  getDb()
+    .prepare(
+      `INSERT INTO machine_setup_learning
+       (machine_id, photo_url, guess_json, confirmed_json, corrected, actor_role, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.machineId,
+      input.photoUrl ?? null,
+      JSON.stringify(input.guess),
+      input.confirmed ? JSON.stringify(input.confirmed) : null,
+      input.corrected ? 1 : 0,
+      input.actorRole,
+      nowIso(),
+    );
+}
+
+export function recentSetupHints(limit = 8): string[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT guess_json, confirmed_json FROM machine_setup_learning
+       WHERE confirmed_json IS NOT NULL
+       ORDER BY id DESC LIMIT ?`,
+    )
+    .all(limit) as Array<{ guess_json: string; confirmed_json: string }>;
+  return rows.map((row) => `Guess ${row.guess_json} was confirmed as ${row.confirmed_json}`);
+}
+
 export function getMachine(id: string): Machine | null {
   const row = getDb().prepare("SELECT * FROM machines WHERE id = ?").get(id) as
     | Record<string, unknown>
@@ -1394,7 +1446,7 @@ export function updateMachine(
         current_hours = ?, last_service_hours = ?, next_service_hours = ?, current_mileage = ?,
         loler_due_date = ?, puwer_due_date = ?, mot_due_date = ?, service_due_date = ?,
         pmi_due_date = ?, pmi_6wk_due_date = ?, current_reading = ?, service_interval_units = ?,
-        next_service_reading = ?, usage_unit = ?, status = ?, updated_at = ?
+        next_service_reading = ?, usage_unit = ?, status = ?, setup_status = ?, setup_guess = ?, updated_at = ?
       WHERE id = ?`,
     )
     .run(
@@ -1419,6 +1471,8 @@ export function updateMachine(
       next.next_service_reading ?? null,
       next.usage_unit ?? unit,
       next.status,
+      next.setup_status ?? "confirmed",
+      next.setup_guess ?? null,
       next.updated_at,
       id,
     );

@@ -65,6 +65,8 @@ export interface Machine {
   usage_unit?: "miles" | "hours" | null;
   service_prediction?: ServicePrediction | null;
   latest_check?: LatestCheckSummary | null;
+  setup_status?: "unset" | "guessed" | "operator_confirmed" | "confirmed";
+  setup_guess?: string | null;
   status: MachineStatus;
   created_at: string;
   updated_at: string;

@@ -9,6 +9,7 @@ export default function SettingsPage() {
   const [phone, setPhone] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
+  const [services, setServices] = useState<Array<{ name: string; connected: boolean }>>([]);
 
   useEffect(() => {
     api<{ name: string; location: string }>("/api/company")
@@ -17,6 +18,9 @@ export default function SettingsPage() {
         setLocation(data.location);
       })
       .catch((err: Error) => setError(err.message));
+    api<{ services: Array<{ name: string; connected: boolean }> }>("/api/office/services")
+      .then((data) => setServices(data.services))
+      .catch(() => undefined);
   }, []);
 
   async function onSave(event: FormEvent) {
@@ -52,6 +56,14 @@ export default function SettingsPage() {
       {error && <p className="font-bold text-[var(--red)]">{error}</p>}
       {saved && <p className="font-bold text-[var(--green)]">{saved}</p>}
       <button className="yard-btn yard-btn-primary" type="submit">Save</button>
+      <section className="space-y-2 pt-3">
+        <h2 className="font-bold">Connected services</h2>
+        {services.map((service) => (
+          <p key={service.name}>
+            {service.name}: {service.connected ? "Connected" : "Not connected"}
+          </p>
+        ))}
+      </section>
     </form>
   );
 }

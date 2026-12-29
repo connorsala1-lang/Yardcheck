@@ -20,6 +20,7 @@ import {
   saveDraft,
   savePhotoBlob,
 } from "@/lib/offline-store";
+import { machineNeedsSetup, SETUP_CATEGORIES, type SetupGuess } from "@/lib/machine-setup";
 import { currentReading } from "@/lib/reading";
 import type {
   CheckItemMaster,
@@ -91,6 +92,10 @@ export function CheckSheet({
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const [officeId, setOfficeId] = useState("");
   const [checklistNote, setChecklistNote] = useState("");
+  const [setupGuess, setSetupGuess] = useState<SetupGuess | null>(null);
+  const [setupFallback, setSetupFallback] = useState("");
+  const [setupEditing, setSetupEditing] = useState(false);
+  const [setupForm, setSetupForm] = useState({ category: "excavator", make: "", model: "", size: "" });
 
   const ownerKey = driverId || (officeId ? `office:${officeId}` : "office");
 
@@ -473,6 +478,60 @@ export function CheckSheet({
           {selectedMachine.status === "Stopped" && (
             <p className="rounded-xl bg-[var(--red-bg)] p-3 font-extrabold text-[var(--red)]">DO NOT USE</p>
           )}
+          {machineNeedsSetup(selectedMachine) && (
+            <section className="yard-card p-4 space-y-3">
+              <h2 className="display text-3xl">What machine is this?</h2>
+              {setupGuess && !setupEditing && (
+                <>
+                  <p className="text-2xl font-bold">{setupGuess.label}</p>
+                  <p>Confidence {Math.round((setupGuess.confidence || 0) * 100)}%</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      className="yard-btn yard-btn-ok"
+                      onClick={async () => {
+                        const data = await api<{ machine: Machine }>(
+                          `/api/machines/${encodeURIComponent(selectedMachine.id)}/confirm-setup`,
+                          { method: "POST", body: JSON.stringify(setupGuess) },
+                        );
+                        setMachines((current) => current.map((machine) => (machine.id === data.machine.id ? data.machine : machine)));
+                      }}
+                    >
+                      Confirm
+                    </button>
+                    <button type="button" className="yard-btn yard-btn-dark yard-btn-xl" onClick={() => setSetupEditing(true)}>
+                      Change
+                    </button>
+                  </div>
+                </>
+              )}
+              {(setupEditing || setupFallback) && (
+                <div className="space-y-2">
+                  {setupFallback && <p className="font-bold">{setupFallback}</p>}
+                  <select className="yard-input" value={setupForm.category} onChange={(event) => setSetupForm({ ...setupForm, category: event.target.value })}>
+                    {SETUP_CATEGORIES.map((category) => (
+                      <option key={category}>{category}</option>
+                    ))}
+                  </select>
+                  <input className="yard-input" placeholder="Make" value={setupForm.make} onChange={(event) => setSetupForm({ ...setupForm, make: event.target.value })} />
+                  <input className="yard-input" placeholder="Model" value={setupForm.model} onChange={(event) => setSetupForm({ ...setupForm, model: event.target.value })} />
+                  <button
+                    type="button"
+                    className="yard-btn yard-btn-primary w-full"
+                    onClick={async () => {
+                      const data = await api<{ machine: Machine }>(
+                        `/api/machines/${encodeURIComponent(selectedMachine.id)}/confirm-setup`,
+                        { method: "POST", body: JSON.stringify(setupForm) },
+                      );
+                      setMachines((current) => current.map((machine) => (machine.id === data.machine.id ? data.machine : machine)));
+                    }}
+                  >
+                    Use this machine type
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
           <section className="yard-card p-4 space-y-3">
             <div className="flex items-center gap-2">
               <ClassBadge value={selectedMachine.vehicle_class} />
@@ -486,6 +545,25 @@ export function CheckSheet({
                 setMachinePhoto(stored.url);
                 setMachinePhotoId(stored.id);
                 setMachinePhotoMissing("");
+                if (selectedMachine && machineNeedsSetup(selectedMachine) && stored.url && !stored.url.startsWith("blob:")) {
+                  const identified = await api<{ fallback: boolean; guess: SetupGuess | null; message?: string }>(
+                    `/api/machines/${encodeURIComponent(selectedMachine.id)}/identify`,
+                    { method: "POST", body: JSON.stringify({ photo_url: stored.url }) },
+                  );
+                  if (identified.guess) {
+                    setSetupGuess(identified.guess);
+                    setSetupForm({
+                      category: identified.guess.category || "excavator",
+                      make: identified.guess.make,
+                      model: identified.guess.model,
+                      size: identified.guess.size,
+                    });
+                    setSetupEditing(false);
+                  } else {
+                    setSetupFallback(identified.message || "Choose the machine type yourself.");
+                    setSetupEditing(true);
+                  }
+                }
               }}
               onClear={() => {
                 setMachinePhoto("");
@@ -526,7 +604,7 @@ export function CheckSheet({
             }}
           />
 
-          {sections.map((section) => (
+          {!machineNeedsSetup(selectedMachine) && sections.map((section) => (
             <section key={section.id} className="space-y-3">
               <h2 className="display text-3xl">{section.label}</h2>
               {section.items.map((item) => {
@@ -722,7 +800,7 @@ export function CheckSheet({
         <button
           type="button"
           className="yard-btn yard-btn-primary yard-btn-xl w-full"
-          disabled={busy || !complete}
+          disabled={busy || !complete || Boolean(selectedMachine && machineNeedsSetup(selectedMachine))}
           onClick={submit}
         >
           {busy ? "Saving check…" : "Submit check"}

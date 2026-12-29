@@ -156,6 +156,22 @@ function FleetPageInner() {
         >
           Add machine
         </button>
+        <button
+          type="button"
+          className="yard-btn yard-btn-dark"
+          onClick={async () => {
+            const id = window.prompt("Fleet number");
+            if (!id) return;
+            try {
+              await api("/api/machines", { method: "POST", body: JSON.stringify({ id, bare: true }) });
+              await load();
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Could not add machine");
+            }
+          }}
+        >
+          Add fleet number only
+        </button>
       </div>
       <div className="flex flex-wrap gap-2">
         <Link href="/fleet" className={`yard-btn ${view === "due" ? "yard-btn-ghost" : "yard-btn-dark"}`}>All machines</Link>

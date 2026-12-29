@@ -31,10 +31,11 @@ export async function POST(request: Request) {
     const body = await request.json();
     const id = String(body.id ?? "").trim().toUpperCase();
     if (!id) return jsonError("Machine ID is required");
-    if (!MACHINE_CATEGORIES.includes(body.category)) {
+    const bare = body.bare === true || !body.category;
+    if (!bare && !MACHINE_CATEGORIES.includes(body.category)) {
       return jsonError("Choose a valid machine category");
     }
-    const category = body.category as MachineCategory;
+    const category = (bare ? "360° Excavator" : body.category) as MachineCategory;
     const vehicle_class = (
       VEHICLE_CLASSES.includes(body.vehicle_class)
         ? body.vehicle_class
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
     ) as VehicleClass;
     const machine = createMachine({
       id,
-      name: String(body.name ?? "").trim(),
+      name: String(body.name ?? "").trim() || id,
       vehicle_class,
       category,
       make_model: String(body.make_model ?? "").trim(),
@@ -71,6 +72,10 @@ export async function POST(request: Request) {
           : null,
       status: (body.status === "Stopped" ? "Stopped" : "In service") as MachineStatus,
     });
+    if (bare) {
+      const { updateMachine } = await import("@/lib/db");
+      return jsonOk({ machine: updateMachine(machine.id, { setup_status: "unset", make_model: "" }) }, 201);
+    }
     return jsonOk({ machine }, 201);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not add machine";

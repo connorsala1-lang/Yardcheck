@@ -140,6 +140,23 @@ export function MachineDrawer({
             </div>
             <p>{meterReading(machine.vehicle_class, machine.current_reading, machine.current_reading)}</p>
             <CheckPdfButton check={machine.latest_check} />
+            {(machine.setup_status === "operator_confirmed" || machine.setup_status === "guessed" || machine.setup_status === "unset") && (
+              <button
+                type="button"
+                className="yard-btn yard-btn-primary w-full"
+                onClick={async () => {
+                  const guess = machine.setup_guess ? JSON.parse(machine.setup_guess) : {};
+                  await api(`/api/machines/${encodeURIComponent(machine.id)}/confirm-setup`, {
+                    method: "POST",
+                    body: JSON.stringify({ ...guess, office_confirm: true }),
+                  });
+                  await load();
+                  onChanged?.();
+                }}
+              >
+                Confirm new machine
+              </button>
+            )}
             <section className="space-y-2">
               <h3 className="font-bold">Open defects</h3>
               {data.defects.length === 0 && <p>No open defects.</p>}

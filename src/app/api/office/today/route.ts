@@ -209,6 +209,19 @@ export async function GET() {
     });
   }
 
+  for (const machine of machines) {
+    if (machine.setup_status === "operator_confirmed" || machine.setup_status === "guessed" || machine.setup_status === "unset") {
+      actions.push({
+        id: `setup-${machine.id}`,
+        machine_id: machine.id,
+        title: "New machine added, please confirm",
+        detail: `${machine.id} · ${machine.name}`,
+        rank: 5,
+        when: machine.updated_at,
+      });
+    }
+  }
+
   actions.sort(
     (a, b) => a.rank - b.rank || a.when.localeCompare(b.when) || a.machine_id.localeCompare(b.machine_id),
   );
