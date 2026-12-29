@@ -1,23 +1,33 @@
 export type VisionProvider = "xai" | "openai" | null;
 
+export function readEnv(name: string): string | undefined {
+  const exact = process.env[name];
+  if (exact != null && exact.trim()) return exact.trim();
+  const wanted = name.trim().toUpperCase();
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.trim().toUpperCase() === wanted && value?.trim()) return value.trim();
+  }
+  return undefined;
+}
+
 export function visionProvider(): VisionProvider {
-  if (process.env.XAI_API_KEY) return "xai";
-  if (process.env.OPENAI_API_KEY) return "openai";
+  if (readEnv("XAI_API_KEY")) return "xai";
+  if (readEnv("OPENAI_API_KEY")) return "openai";
   return null;
 }
 
 export function connectedServices(): Array<{ name: string; connected: boolean }> {
   return [
-    { name: "xAI vision", connected: Boolean(process.env.XAI_API_KEY) },
-    { name: "OpenAI vision", connected: Boolean(process.env.OPENAI_API_KEY) },
-    { name: "DVLA vehicle enquiry", connected: Boolean(process.env.DVLA_VES_API_KEY) },
+    { name: "xAI vision", connected: Boolean(readEnv("XAI_API_KEY")) },
+    { name: "OpenAI vision", connected: Boolean(readEnv("OPENAI_API_KEY")) },
+    { name: "DVLA vehicle enquiry", connected: Boolean(readEnv("DVLA_VES_API_KEY")) },
     {
       name: "DVSA MOT history",
       connected: Boolean(
-        process.env.DVSA_MOT_CLIENT_ID &&
-          process.env.DVSA_MOT_CLIENT_SECRET &&
-          process.env.DVSA_MOT_API_KEY &&
-          process.env.DVSA_MOT_TOKEN_URL,
+        readEnv("DVSA_MOT_CLIENT_ID") &&
+          readEnv("DVSA_MOT_CLIENT_SECRET") &&
+          readEnv("DVSA_MOT_API_KEY") &&
+          readEnv("DVSA_MOT_TOKEN_URL"),
       ),
     },
   ];
@@ -28,7 +38,7 @@ type VisionResult = { text: string; provider: Exclude<VisionProvider, null> };
 export async function askVision(prompt: string, imageBase64: string, mime = "image/jpeg"): Promise<VisionResult | null> {
   const provider = visionProvider();
   if (!provider) return null;
-  const key = provider === "xai" ? process.env.XAI_API_KEY : process.env.OPENAI_API_KEY;
+  const key = provider === "xai" ? readEnv("XAI_API_KEY") : readEnv("OPENAI_API_KEY");
   if (!key) return null;
   const base = provider === "xai" ? "https://api.x.ai/v1" : "https://api.openai.com/v1";
   const model =

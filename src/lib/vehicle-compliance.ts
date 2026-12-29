@@ -1,3 +1,5 @@
+import { readEnv } from "./vision";
+
 export type VehicleCheck = {
   registration: string;
   make: string | null;
@@ -53,7 +55,7 @@ export function taxIndicator(check: VehicleCheck | null): "tick" | "cross" | "un
 }
 
 export async function lookupDvla(registration: string): Promise<VehicleCheck | null> {
-  const key = process.env.DVLA_VES_API_KEY;
+  const key = readEnv("DVLA_VES_API_KEY");
   if (!key) return null;
   const response = await fetch("https://driver-vehicle-licensing.api.gov.uk/vehicle-enquiry/v1/vehicles", {
     method: "POST",
@@ -85,10 +87,10 @@ export async function lookupMotHistory(registration: string): Promise<{
   mot_due: string | null;
   history: MotHistoryRow[];
 } | null> {
-  const clientId = process.env.DVSA_MOT_CLIENT_ID;
-  const clientSecret = process.env.DVSA_MOT_CLIENT_SECRET;
-  const apiKey = process.env.DVSA_MOT_API_KEY;
-  const tokenUrl = process.env.DVSA_MOT_TOKEN_URL;
+  const clientId = readEnv("DVSA_MOT_CLIENT_ID");
+  const clientSecret = readEnv("DVSA_MOT_CLIENT_SECRET");
+  const apiKey = readEnv("DVSA_MOT_API_KEY");
+  const tokenUrl = readEnv("DVSA_MOT_TOKEN_URL");
   if (!clientId || !clientSecret || !apiKey || !tokenUrl) return null;
   const tokenResponse = await fetch(tokenUrl, {
     method: "POST",

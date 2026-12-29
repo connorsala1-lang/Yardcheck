@@ -17,14 +17,28 @@ test("setup label and unset machines need setup", () => {
 });
 
 test("vision falls back when no keys are set", () => {
-  const previousXai = process.env.XAI_API_KEY;
-  const previousOpenAi = process.env.OPENAI_API_KEY;
-  delete process.env.XAI_API_KEY;
-  delete process.env.OPENAI_API_KEY;
+  const saved = Object.entries(process.env).filter(([key]) => {
+    const name = key.trim().toUpperCase();
+    return name === "XAI_API_KEY" || name === "OPENAI_API_KEY";
+  });
+  for (const [key] of saved) delete process.env[key];
   assert.equal(visionProvider(), null);
   assert.equal(connectedServices().find((service) => service.name === "xAI vision")?.connected, false);
-  if (previousXai) process.env.XAI_API_KEY = previousXai;
-  if (previousOpenAi) process.env.OPENAI_API_KEY = previousOpenAi;
+  for (const [key, value] of saved) {
+    if (value != null) process.env[key] = value;
+  }
+});
+
+test("a wrong-case xAI env name still counts as connected", () => {
+  const saved = Object.entries(process.env).filter(([key]) => key.trim().toUpperCase() === "XAI_API_KEY");
+  for (const [key] of saved) delete process.env[key];
+  process.env.Xai_api_key = " test-key ";
+  assert.equal(visionProvider(), "xai");
+  assert.equal(connectedServices().find((service) => service.name === "xAI vision")?.connected, true);
+  delete process.env.Xai_api_key;
+  for (const [key, value] of saved) {
+    if (value != null) process.env[key] = value;
+  }
 });
 
 test("parses a mocked vision JSON reply", () => {
