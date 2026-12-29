@@ -96,6 +96,7 @@ export function CheckSheet({
   const [setupFallback, setSetupFallback] = useState("");
   const [setupEditing, setSetupEditing] = useState(false);
   const [setupForm, setSetupForm] = useState({ category: "excavator", make: "", model: "", size: "" });
+  const [meterGuess, setMeterGuess] = useState("");
 
   const ownerKey = driverId || (officeId ? `office:${officeId}` : "office");
 
@@ -585,6 +586,34 @@ export function CheckSheet({
                 Change
               </button>
             </div>
+            <CameraButton
+              label={selectedMachine.vehicle_class === "Plant" ? "Snap the hour meter" : "Snap the odometer"}
+              onPhoto={async (file) => {
+                const stored = await storePhoto(file);
+                if (!stored.url || stored.url.startsWith("blob:")) {
+                  setEditingReading(true);
+                  setError("Enter the reading yourself.");
+                  return;
+                }
+                const data = await api<{ fallback: boolean; reading: number | null; message?: string }>(
+                  `/api/machines/${encodeURIComponent(selectedMachine.id)}/read-meter`,
+                  { method: "POST", body: JSON.stringify({ photo_url: stored.url }) },
+                );
+                if (data.reading != null) setMeterGuess(String(data.reading));
+                else {
+                  setEditingReading(true);
+                  setError(data.message || "Enter the reading yourself.");
+                }
+              }}
+            />
+            {meterGuess && (
+              <div className="space-y-2">
+                <p className="text-xl font-bold">Reading {meterGuess}</p>
+                <button type="button" className="yard-btn yard-btn-ok w-full" onClick={() => { setEngineHours(meterGuess); setMeterGuess(""); }}>
+                  Confirm reading
+                </button>
+              </div>
+            )}
             {editingReading && (
               <input className="yard-input" inputMode="decimal" value={engineHours} onChange={(event) => setEngineHours(event.target.value)} />
             )}
