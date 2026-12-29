@@ -11,7 +11,7 @@ async function driverLogin(page: Page) {
   await page.waitForURL(/\/operator/);
 }
 
-test("clean excavator check takes 7 app taps", async ({ page }) => {
+test("clean excavator check requires every item and counts the taps", async ({ page }) => {
   test.skip(!pin, "Set YARDCHECK_E2E_PIN for the local driver login");
   await driverLogin(page);
 
@@ -22,26 +22,35 @@ test("clean excavator check takes 7 app taps", async ({ page }) => {
   };
 
   await tap(() => page.getByRole("link", { name: /Start check: KPH-01/ }).click());
+  await expect(page.getByText("0 of 17 done").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /All OK/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Submit check" })).toBeDisabled();
+
   await tap(() => page.getByRole("button", { name: /Take photo of KPH-01/ }).click());
   await page.locator('input[capture="environment"]').first().setInputFiles("public/icon-192.png");
-  await tap(() => page.getByRole("button", { name: "It is OK" }).click());
-  await tap(() => page.getByRole("button", { name: /All OK — Cab and controls/ }).click());
-  await tap(() => page.getByRole("button", { name: /All OK — Walk round the outside/ }).click());
-  await tap(() => page.getByRole("button", { name: /All OK — Working parts/ }).click());
+
+  const okButtons = page.getByRole("button", { name: "OK", exact: true });
+  await expect(okButtons).toHaveCount(17);
+  for (let index = 0; index < 17; index += 1) {
+    await tap(() => okButtons.nth(index).click());
+  }
+
+  await expect(page.getByText("17 of 17 done").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Submit check" })).toBeEnabled();
   await tap(() => page.getByRole("button", { name: "Submit check" }).click());
 
   await expect(page.getByText("OK to use")).toBeVisible();
   await expect(page.getByText(/SUBMITTED & LOCKED/i)).toBeVisible();
-  expect(taps).toBe(7);
+  expect(taps).toBe(20);
 });
 
-test("blank sheet cannot submit", async ({ page }) => {
+test("blank sheet keeps Submit locked", async ({ page }) => {
   test.skip(!pin, "Set YARDCHECK_E2E_PIN for the local driver login");
   await driverLogin(page);
   await page.goto("/operator/check/KPH-05");
-  await expect(page.getByText(/0\/\d+ checked/)).toBeVisible();
-  await page.getByRole("button", { name: "Submit check" }).click();
-  await expect(page.getByText("Take a photo of the machine, or say why you cannot")).toBeVisible();
+  await expect(page.getByText(/0 of \d+ done/).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /All OK/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Submit check" })).toBeDisabled();
 });
 
 test("office pricing stays on the flat plan", async ({ page }) => {

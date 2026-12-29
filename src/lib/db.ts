@@ -1970,8 +1970,8 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
   for (const item of master) {
     const answer = byOrder.get(item.item_order);
     if (!answer) throw new Error(`Missing answer for item ${item.item_order}`);
-    if (!["Green", "Orange", "Red", "NA"].includes(answer.result)) {
-      throw new Error(`Invalid result for item ${item.item_order}`);
+    if (!answer.result || !["Green", "Orange", "Red", "NA"].includes(answer.result)) {
+      throw new Error(`Item ${item.item_order} has not been answered`);
     }
     if (item.critical_stop_work && answer.result === "NA") {
       throw new Error(`Critical item ${item.item_order} cannot be marked N/A`);

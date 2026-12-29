@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CameraButton } from "@/components/CameraButton";
 import { ClassBadge } from "@/components/ClassBadge";
 import { LockedCheckSheet } from "@/components/LockedCheckSheet";
 import { PhotoLightbox } from "@/components/PhotoLightbox";
 import { api, uploadPhoto } from "@/lib/api";
-import { CHECK_SECTIONS, sectionForItem, sectionLabel, type CheckSectionId } from "@/lib/check-sections";
+import { CHECK_SECTIONS, sectionForItem } from "@/lib/check-sections";
 import { DEFECT_REASONS, defectDescription, displayRating, itemKey } from "@/lib/check-flow";
 import { meterLabel, meterReading } from "@/lib/format";
 import {
@@ -43,7 +43,6 @@ type DraftItem = {
   reason_code?: string;
   cannot_photo?: boolean;
   answer_source?: string;
-  show_change?: boolean;
 };
 
 const emptyDraft = (): DraftItem => ({
@@ -54,15 +53,6 @@ const emptyDraft = (): DraftItem => ({
   photo_url: "",
   photo_busy: false,
 });
-
-function pickSpot(items: CheckItemMaster[], defectOrders: Set<number>): string {
-  const critical = items.filter((item) => item.critical_stop_work && !defectOrders.has(item.item_order));
-  const pool = critical.length ? critical : items.filter((item) => !defectOrders.has(item.item_order));
-  if (!pool.length) return "";
-  const bytes = new Uint32Array(1);
-  crypto.getRandomValues(bytes);
-  return itemKey(pool[bytes[0] % pool.length]);
-}
 
 export function CheckSheet({
   initialMachineId,
@@ -93,12 +83,10 @@ export function CheckSheet({
   const [machinePhoto, setMachinePhoto] = useState("");
   const [machinePhotoId, setMachinePhotoId] = useState("");
   const [machinePhotoMissing, setMachinePhotoMissing] = useState("");
-  const [spotKey, setSpotKey] = useState("");
   const [openDefects, setOpenDefects] = useState<Defect[]>([]);
   const [defectAnswers, setDefectAnswers] = useState<Record<string, "still_there" | "now_ok" | "worse">>({});
   const [problemOrder, setProblemOrder] = useState<number | null>(null);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [undoSection, setUndoSection] = useState<{ section: string; orders: number[] } | null>(null);
+  const defectCameraRef = useRef<HTMLInputElement>(null);
   const [startedAt] = useState(() => new Date().toISOString());
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const [officeId, setOfficeId] = useState("");
@@ -169,13 +157,9 @@ export function CheckSheet({
           (await loadDraft(draftKey(ownerKey, machineIdForSheet))) ||
           (officeId ? await loadDraft(officeDraftKey(officeId, machineIdForSheet)) : undefined) ||
           (!driverId ? await loadDraft(draftKey("office", machineIdForSheet)) : undefined);
-        const defectOrders = new Set(
-          defectData.defects.map((defect) => defect.item_order).filter((order): order is number => order != null),
-        );
         if (saved) {
           setEngineHours(saved.engineHours || String(currentReading(selectedMachine)));
           setNotes(saved.notes);
-          setSpotKey(saved.spotKey || pickSpot(data.items, defectOrders));
           setMachinePhoto(saved.machinePhoto || "");
           setMachinePhotoId(saved.machinePhotoId || "");
           setMachinePhotoMissing(saved.machinePhotoMissing || "");
@@ -198,8 +182,6 @@ export function CheckSheet({
               `The office changed this checklist. Your saved answers are kept. New items to check: ${added.join("; ")}`,
             );
           }
-        } else {
-          setSpotKey(pickSpot(data.items, defectOrders));
         }
         setDrafts(next);
       })
@@ -218,7 +200,6 @@ export function CheckSheet({
         if (saved) {
           setEngineHours(saved.engineHours || String(currentReading(selectedMachine)));
           setNotes(saved.notes);
-          setSpotKey(saved.spotKey || pickSpot(cached, new Set()));
           setMachinePhoto(saved.machinePhoto || "");
           setMachinePhotoId(saved.machinePhotoId || "");
           setMachinePhotoMissing(saved.machinePhotoMissing || "");
@@ -233,8 +214,6 @@ export function CheckSheet({
               };
             }
           }
-        } else {
-          setSpotKey(pickSpot(cached, new Set()));
         }
         setDrafts(next);
         setOfflineBanner("Working offline from the last saved check sheet.");
@@ -251,7 +230,6 @@ export function CheckSheet({
         engineHours,
         notes,
         drafts,
-        spotKey,
         machinePhoto,
         machinePhotoId,
         machinePhotoMissing,
@@ -259,9 +237,8 @@ export function CheckSheet({
       }).catch(() => undefined);
     }, 200);
     return () => window.clearTimeout(handle);
-  }, [ownerKey, machineId, engineHours, notes, drafts, items.length, submitted, spotKey, machinePhoto, machinePhotoId, machinePhotoMissing]);
+  }, [ownerKey, machineId, engineHours, notes, drafts, items.length, submitted, machinePhoto, machinePhotoId, machinePhotoMissing]);
 
-  const answered = items.filter((item) => drafts[item.item_order]?.result).length;
   const sections = useMemo(() => {
     return CHECK_SECTIONS.map((section) => ({
       ...section,
@@ -271,11 +248,34 @@ export function CheckSheet({
     })).filter((section) => section.items.length > 0);
   }, [items, selectedMachine]);
 
-  function updateDraft(order: number, patch: Partial<DraftItem>) {
-    setDrafts((current) => ({
-      ...current,
-      [order]: { ...(current[order] ?? emptyDraft()), ...patch },
-    }));
+  function itemAnswered(item: CheckItemMaster, draftMap = drafts, answers = defectAnswers): boolean {
+    const defects = openDefects.filter((defect) => defect.item_order === item.item_order);
+    if (defects.length > 0) return defects.every((defect) => Boolean(answers[defect.id]));
+    return Boolean(draftMap[item.item_order]?.result);
+  }
+
+  function scrollToNextUnanswered(
+    fromOrder: number,
+    draftMap: Record<number, DraftItem>,
+    answers: Record<string, "still_there" | "now_ok" | "worse">,
+  ) {
+    const next = items.find((item) => item.item_order !== fromOrder && !itemAnswered(item, draftMap, answers));
+    const target = next ?? items.find((item) => !itemAnswered(item, draftMap, answers));
+    if (!target) return;
+    window.setTimeout(() => {
+      document.getElementById(`item-${target.item_order}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 50);
+  }
+
+  function updateDraft(order: number, patch: Partial<DraftItem>, scroll = false) {
+    setDrafts((current) => {
+      const next = {
+        ...current,
+        [order]: { ...(current[order] ?? emptyDraft()), ...patch },
+      };
+      if (scroll && patch.result) scrollToNextUnanswered(order, next, defectAnswers);
+      return next;
+    });
   }
 
   async function storePhoto(file: File): Promise<{ url: string; id: string }> {
@@ -287,39 +287,6 @@ export function CheckSheet({
     } catch {
       return { url: URL.createObjectURL(file), id };
     }
-  }
-
-  function markAllOk(section: CheckSectionId) {
-    const sectionItems = sections.find((entry) => entry.id === section)?.items ?? [];
-    const defectOrders = new Set(openDefects.map((defect) => defect.item_order));
-    const changed: number[] = [];
-    setDrafts((current) => {
-      const next = { ...current };
-      for (const item of sectionItems) {
-        const draft = next[item.item_order] ?? emptyDraft();
-        if (draft.result) continue;
-        if (defectOrders.has(item.item_order)) continue;
-        if (itemKey(item) === spotKey) continue;
-        next[item.item_order] = { ...draft, result: "Green", answer_source: "section_all_ok" };
-        changed.push(item.item_order);
-      }
-      return next;
-    });
-    setUndoSection({ section, orders: changed });
-    setCollapsed((current) => ({ ...current, [section]: true }));
-  }
-
-  function undoAllOk() {
-    if (!undoSection) return;
-    setDrafts((current) => {
-      const next = { ...current };
-      for (const order of undoSection.orders) {
-        if (next[order]?.answer_source === "section_all_ok") next[order] = emptyDraft();
-      }
-      return next;
-    });
-    setCollapsed((current) => ({ ...current, [undoSection.section]: false }));
-    setUndoSection(null);
   }
 
   async function submit() {
@@ -336,7 +303,7 @@ export function CheckSheet({
       setError("Take a photo of the machine, or say why you cannot");
       return;
     }
-    const missing = items.find((item) => !drafts[item.item_order]?.result);
+    const missing = items.find((item) => !itemAnswered(item));
     if (missing) {
       setError(`Check ${missing.check_item} before submitting`);
       document.getElementById(`item-${missing.item_order}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -370,7 +337,6 @@ export function CheckSheet({
       schema_version: 2,
       machine_photo_url: machinePhoto.startsWith("blob:") ? undefined : machinePhoto || undefined,
       machine_photo_missing_reason: machinePhotoMissing || undefined,
-      spot_item_key: spotKey || undefined,
       started_at: startedAt,
       submitted_at: new Date().toISOString(),
       duration_seconds: Math.max(0, Math.round((Date.now() - new Date(startedAt).getTime()) / 1000)),
@@ -460,16 +426,19 @@ export function CheckSheet({
     );
   }
 
-  const spotItem = items.find((item) => itemKey(item) === spotKey);
+  const answered = items.filter((item) => itemAnswered(item)).length;
+  const complete = items.length > 0 && items.every((item) => itemAnswered(item));
 
   return (
-    <div className="space-y-4 pb-28">
+    <div className="space-y-4 pb-36">
+      <div className="sticky top-[72px] z-20 rounded-xl bg-[var(--paper-2)] px-3 py-2 font-bold shadow-sm">
+        {answered} of {items.length} done
+      </div>
       <div>
         <p className="text-sm font-bold uppercase tracking-wide text-[var(--ink-soft)]">
           {operatorMode ? "Operator Mode" : "Daily pre-start"}
         </p>
         <h1 className="display text-4xl">{selectedMachine ? selectedMachine.id : "Check sheet"}</h1>
-        <p className="font-bold">{answered}/{items.length} checked</p>
       </div>
       {offlineBanner && <p className="rounded-xl bg-[var(--orange-bg)] p-3 font-bold text-[var(--orange)]">{offlineBanner}</p>}
       {checklistNote && <p className="rounded-xl bg-[var(--orange-bg)] p-3 font-bold text-[var(--orange)]">{checklistNote}</p>}
@@ -543,165 +512,200 @@ export function CheckSheet({
             )}
           </section>
 
-          {spotItem && (
-            <section className="yard-card p-4 space-y-3">
-              <p className="text-sm font-bold uppercase">Spot check</p>
-              <h2 className="text-xl font-bold">{spotItem.check_item}</h2>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  className="yard-btn yard-btn-primary yard-btn-xl"
-                  onClick={() => updateDraft(spotItem.item_order, { result: "Green", answer_source: "individual" })}
-                >
-                  It is OK
-                </button>
-                <button
-                  type="button"
-                  className="yard-btn yard-btn-danger yard-btn-xl"
-                  onClick={() => setProblemOrder(spotItem.item_order)}
-                >
-                  Problem?
-                </button>
-              </div>
-              <p>{displayRating(drafts[spotItem.item_order]?.result || "")}</p>
-            </section>
-          )}
+          <input
+            ref={defectCameraRef}
+            className="sr-only"
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={async (event) => {
+              const file = event.target.files?.[0];
+              if (!file || problemOrder == null) return;
+              const stored = await storePhoto(file);
+              updateDraft(problemOrder, { photo_url: stored.url, photo_id: stored.id });
+            }}
+          />
 
           {sections.map((section) => (
             <section key={section.id} className="space-y-3">
-              <button
-                type="button"
-                className="yard-btn yard-btn-ghost w-full"
-                onClick={() => setCollapsed((current) => ({ ...current, [section.id]: !current[section.id] }))}
-              >
-                {section.label}
-              </button>
-              {!collapsed[section.id] &&
-                section.items.map((item) => {
-                  const draft = drafts[item.item_order] ?? emptyDraft();
-                  const defects = openDefects.filter((defect) => defect.item_order === item.item_order);
-                  return (
-                    <article key={item.item_key || item.id} id={`item-${item.item_order}`} className="yard-card p-4 space-y-3">
-                      <div className="text-xs font-extrabold text-[var(--amber)]">
-                        {item.custom ? "Added by office" : item.item_order}
-                        {item.critical_stop_work ? " · critical" : ""}
-                      </div>
-                      <h2 className="text-lg font-bold">{item.check_item}</h2>
-                      <p className="font-bold">{displayRating(draft.result)}</p>
-                      {defects.map((defect) => (
+              <h2 className="display text-3xl">{section.label}</h2>
+              {section.items.map((item) => {
+                const draft = drafts[item.item_order] ?? emptyDraft();
+                const defects = openDefects.filter((defect) => defect.item_order === item.item_order);
+                return (
+                  <article key={item.item_key || item.id} id={`item-${item.item_order}`} className="yard-card p-4 space-y-3">
+                    <div className="text-xs font-extrabold text-[var(--ink-soft)]">
+                      {item.custom ? "Added by office" : `Item ${item.item_order}`}
+                      {item.critical_stop_work ? " · critical" : ""}
+                    </div>
+                    <h3 className="text-xl font-bold leading-snug">{item.check_item}</h3>
+                    <p className="font-bold">{itemAnswered(item) ? displayRating(draft.result) : "Not checked"}</p>
+                    {defects.length > 0 ? (
+                      defects.map((defect) => (
                         <div key={defect.id} className="rounded-xl bg-[#f7f1e4] p-3 space-y-2">
                           <p className="font-bold">Open fault: {defect.description}</p>
                           <div className="grid grid-cols-2 gap-2">
                             <button
                               type="button"
-                              className="yard-btn yard-btn-danger"
+                              className="yard-btn yard-btn-danger yard-btn-xl"
                               onClick={() => {
-                                setDefectAnswers((current) => ({ ...current, [defect.id]: "still_there" }));
+                                const nextAnswers = { ...defectAnswers, [defect.id]: "still_there" as const };
+                                setDefectAnswers(nextAnswers);
+                                const itemDefects = defects;
+                                const still = itemDefects.some((entry) => (entry.id === defect.id ? "still_there" : nextAnswers[entry.id]) === "still_there");
+                                const worst = itemDefects.some((entry) => entry.rating === "Red" && (entry.id === defect.id || nextAnswers[entry.id] === "still_there"));
                                 updateDraft(item.item_order, {
-                                  result: defect.rating === "Red" ? "Red" : "Orange",
+                                  result: still ? (worst ? "Red" : "Orange") : "Green",
                                   red_severity: defect.severity,
                                   red_description: defect.description,
                                   orange_note: defect.description,
                                   answer_source: "existing_defect",
                                 });
+                                if (itemDefects.every((entry) => nextAnswers[entry.id])) {
+                                  scrollToNextUnanswered(item.item_order, drafts, nextAnswers);
+                                }
                               }}
                             >
                               Still there
                             </button>
                             <button
                               type="button"
-                              className="yard-btn yard-btn-primary"
+                              className="yard-btn yard-btn-ok"
                               onClick={() => {
-                                setDefectAnswers((current) => ({ ...current, [defect.id]: "now_ok" }));
-                                updateDraft(item.item_order, { result: "Green", answer_source: "existing_defect" });
+                                const nextAnswers = { ...defectAnswers, [defect.id]: "now_ok" as const };
+                                setDefectAnswers(nextAnswers);
+                                const still = defects.some((entry) => nextAnswers[entry.id] === "still_there");
+                                const worstRed = defects.some(
+                                  (entry) => entry.rating === "Red" && nextAnswers[entry.id] === "still_there",
+                                );
+                                updateDraft(item.item_order, {
+                                  result: still ? (worstRed ? "Red" : "Orange") : "Green",
+                                  answer_source: "existing_defect",
+                                });
+                                if (defects.every((entry) => nextAnswers[entry.id])) {
+                                  scrollToNextUnanswered(item.item_order, drafts, nextAnswers);
+                                }
                               }}
                             >
                               Now OK
                             </button>
                           </div>
                         </div>
-                      ))}
-                      <div className="grid grid-cols-2 gap-2">
-                        <button type="button" className="yard-btn yard-btn-danger" onClick={() => setProblemOrder(item.item_order)}>
-                          Problem?
+                      ))
+                    ) : (
+                      <>
+                        <div className="grid grid-cols-2 gap-3">
+                          <button
+                            type="button"
+                            className={`yard-btn yard-btn-ok ${draft.result === "Green" ? "active" : ""}`}
+                            onClick={() => updateDraft(item.item_order, { result: "Green", answer_source: "individual" }, true)}
+                          >
+                            OK
+                          </button>
+                          <button
+                            type="button"
+                            className="yard-btn yard-btn-danger yard-btn-xl"
+                            onClick={() => {
+                              setProblemOrder(item.item_order);
+                              defectCameraRef.current?.click();
+                            }}
+                          >
+                            Defect
+                          </button>
+                        </div>
+                        {!item.critical_stop_work && (
+                          <button
+                            type="button"
+                            className="yard-btn yard-btn-na"
+                            onClick={() => updateDraft(item.item_order, { result: "NA", answer_source: "individual" }, true)}
+                          >
+                            N/A
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {problemOrder === item.item_order && (
+                      <div className="space-y-2 rounded-xl border border-[var(--line)] p-3">
+                        <CameraButton
+                          label="Take photo"
+                          previewUrl={draft.photo_url}
+                          busy={draft.photo_busy}
+                          onPhoto={async (file) => {
+                            const stored = await storePhoto(file);
+                            updateDraft(item.item_order, { photo_url: stored.url, photo_id: stored.id });
+                          }}
+                          onOpen={setLightbox}
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          {DEFECT_REASONS.map((reason) => (
+                            <button
+                              key={reason}
+                              type="button"
+                              className={`yard-btn ${draft.reason_code === reason ? "yard-btn-dark" : "yard-btn-ghost"}`}
+                              onClick={() => updateDraft(item.item_order, { reason_code: reason })}
+                            >
+                              {reason}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            className="yard-btn yard-btn-primary"
+                            onClick={() =>
+                              updateDraft(item.item_order, {
+                                result: "Orange",
+                                answer_source: "individual",
+                                orange_note: defectDescription({ reason: draft.reason_code, photo: Boolean(draft.photo_url) }),
+                              })
+                            }
+                          >
+                            Watch
+                          </button>
+                          <button
+                            type="button"
+                            className="yard-btn yard-btn-danger"
+                            onClick={() =>
+                              updateDraft(item.item_order, {
+                                result: "Red",
+                                answer_source: "individual",
+                                red_description: defectDescription({ reason: draft.reason_code, photo: Boolean(draft.photo_url) }),
+                              })
+                            }
+                          >
+                            Fault
+                          </button>
+                        </div>
+                        {draft.result === "Red" && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <button type="button" className="yard-btn yard-btn-ghost" onClick={() => updateDraft(item.item_order, { red_severity: "Safe to use" })}>
+                              Safe to use
+                            </button>
+                            <button type="button" className="yard-btn yard-btn-danger" onClick={() => updateDraft(item.item_order, { red_severity: "Stop work immediately" })}>
+                              Stop work
+                            </button>
+                          </div>
+                        )}
+                        <button type="button" className="yard-btn yard-btn-ghost w-full" onClick={() => updateDraft(item.item_order, { cannot_photo: true })}>
+                          Can&apos;t take photo
                         </button>
-                        <button type="button" className="yard-btn yard-btn-ghost" onClick={() => updateDraft(item.item_order, { show_change: !draft.show_change })}>
-                          Change
+                        <button
+                          type="button"
+                          className="yard-btn yard-btn-dark w-full"
+                          onClick={() => {
+                            setProblemOrder(null);
+                            if (drafts[item.item_order]?.result) {
+                              scrollToNextUnanswered(item.item_order, drafts, defectAnswers);
+                            }
+                          }}
+                        >
+                          Done
                         </button>
                       </div>
-                      {draft.show_change && (
-                        <div className="grid grid-cols-2 gap-2">
-                          {(["Green", "Orange", "Red", "NA"] as const)
-                            .filter((value) => !(item.critical_stop_work && value === "NA"))
-                            .map((value) => (
-                              <button
-                                key={value}
-                                type="button"
-                                className="yard-btn yard-btn-ghost"
-                                onClick={() => updateDraft(item.item_order, { result: value, answer_source: "individual" })}
-                              >
-                                {displayRating(value)}
-                              </button>
-                            ))}
-                        </div>
-                      )}
-                      {problemOrder === item.item_order && (
-                        <div className="space-y-2 rounded-xl border border-[var(--line)] p-3">
-                          <CameraButton
-                            label="Take photo"
-                            previewUrl={draft.photo_url}
-                            busy={draft.photo_busy}
-                            onPhoto={async (file) => {
-                              const stored = await storePhoto(file);
-                              updateDraft(item.item_order, { photo_url: stored.url, photo_id: stored.id });
-                            }}
-                            onOpen={setLightbox}
-                          />
-                          <div className="flex flex-wrap gap-2">
-                            {DEFECT_REASONS.map((reason) => (
-                              <button
-                                key={reason}
-                                type="button"
-                                className={`yard-btn ${draft.reason_code === reason ? "yard-btn-dark" : "yard-btn-ghost"}`}
-                                onClick={() => updateDraft(item.item_order, { reason_code: reason })}
-                              >
-                                {reason}
-                              </button>
-                            ))}
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <button type="button" className="yard-btn yard-btn-primary" onClick={() => updateDraft(item.item_order, { result: "Orange", answer_source: "individual", orange_note: defectDescription({ reason: draft.reason_code, photo: Boolean(draft.photo_url) }) })}>
-                              Watch
-                            </button>
-                            <button type="button" className="yard-btn yard-btn-danger" onClick={() => updateDraft(item.item_order, { result: "Red", answer_source: "individual", red_description: defectDescription({ reason: draft.reason_code, photo: Boolean(draft.photo_url) }) })}>
-                              Fault
-                            </button>
-                          </div>
-                          {draft.result === "Red" && (
-                            <div className="grid grid-cols-2 gap-2">
-                              <button type="button" className="yard-btn yard-btn-ghost" onClick={() => updateDraft(item.item_order, { red_severity: "Safe to use" })}>Safe to use</button>
-                              <button type="button" className="yard-btn yard-btn-danger" onClick={() => updateDraft(item.item_order, { red_severity: "Stop work immediately" })}>Stop work</button>
-                            </div>
-                          )}
-                          <button type="button" className="yard-btn yard-btn-ghost w-full" onClick={() => updateDraft(item.item_order, { cannot_photo: true })}>
-                            Can&apos;t take photo
-                          </button>
-                          <button type="button" className="yard-btn yard-btn-dark w-full" onClick={() => setProblemOrder(null)}>
-                            Done
-                          </button>
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-              <button type="button" className="yard-btn yard-btn-primary yard-btn-xl w-full" onClick={() => markAllOk(section.id)}>
-                All OK — {sectionLabel(section.id)}
-              </button>
-              {undoSection?.section === section.id && (
-                <button type="button" className="yard-btn yard-btn-ghost w-full" onClick={undoAllOk}>
-                  Undo All OK
-                </button>
-              )}
+                    )}
+                  </article>
+                );
+              })}
             </section>
           ))}
 
@@ -714,7 +718,13 @@ export function CheckSheet({
 
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--line)] bg-[var(--paper-2)] p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
         <p className="mb-2 text-center font-bold">I walked round and checked every item</p>
-        <button type="button" className="yard-btn yard-btn-primary yard-btn-xl w-full" disabled={busy} onClick={submit}>
+        <p className="mb-2 text-center font-bold">{answered} of {items.length} done</p>
+        <button
+          type="button"
+          className="yard-btn yard-btn-primary yard-btn-xl w-full"
+          disabled={busy || !complete}
+          onClick={submit}
+        >
           {busy ? "Saving check…" : "Submit check"}
         </button>
       </div>
