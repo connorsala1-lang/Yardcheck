@@ -22,6 +22,7 @@ const MORE = [
   { href: "/feedback", label: "Feedback inbox" },
   { href: "/costing", label: "Job costing" },
   { href: "/pricing", label: "Plans" },
+  { href: "/settings", label: "Company settings" },
   { href: "/drivers", label: "Drivers" },
 ];
 
@@ -34,9 +35,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [pendingSync, setPendingSync] = useState(0);
   const [syncNote, setSyncNote] = useState("");
   const [needsLogin, setNeedsLogin] = useState(false);
+  const [companyLine, setCompanyLine] = useState("YardCheck");
   const loginPage = pathname === "/login";
   const operatorMode = pathname === "/operator" || pathname.startsWith("/operator/");
   const checking = pathname.startsWith("/operator/check/") || pathname.startsWith("/check");
+
+  useEffect(() => {
+    fetch("/api/company")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (data?.name) setCompanyLine([data.name, data.location].filter(Boolean).join(" · "));
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (loginPage || operatorMode) return;
@@ -73,7 +84,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="min-h-screen bg-[var(--paper)]">
         <header className="bg-[var(--slate)] text-white px-4 py-4">
           <div className="display text-3xl leading-none text-[var(--amber-2)]">YARDCHECK</div>
-          <div className="mt-1 text-sm text-white/70">KPH Plant Hire · Fife</div>
+          <div className="mt-1 text-sm text-white/70">{companyLine}</div>
         </header>
         <main className="px-4 py-6 sm:px-6">{children}</main>
       </div>
@@ -147,7 +158,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="px-6 py-6 border-b border-white/10">
           <Link href="/" className="block">
             <div className="display text-3xl leading-none text-[var(--amber-2)]">YARDCHECK</div>
-            <div className="mt-2 text-sm text-white/70">KPH Plant Hire · Fife</div>
+            <div className="mt-2 text-sm text-white/70">{companyLine}</div>
           </Link>
         </div>
         <nav className="flex-1 p-3 space-y-1">
@@ -190,7 +201,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <header className="no-print sticky top-0 z-30 bg-[var(--slate)] text-white px-4 py-3 flex items-center justify-between gap-2">
           <Link href="/" className="lg:hidden">
             <div className="display text-2xl leading-none text-[var(--amber-2)]">YARDCHECK</div>
-            <div className="text-[11px] text-white/70">Plant yard · Fife</div>
+            <div className="text-[11px] text-white/70">{companyLine}</div>
           </Link>
           <div className="hidden lg:block text-sm text-white/70">Owner / workshop</div>
           <div className="flex items-center gap-2">

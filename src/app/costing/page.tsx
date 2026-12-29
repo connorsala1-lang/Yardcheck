@@ -13,7 +13,7 @@ export default function CostingPage() {
   const [error, setError] = useState("");
   const [form, setForm] = useState({
     date: todayInput(),
-    machine_id: "KPH-01",
+    machine_id: "",
     job_site: "",
     hours_worked: "",
     fuel_cost_gbp: "0",
@@ -35,6 +35,10 @@ export default function CostingPage() {
     setSummary(costData.by_machine);
     setTotals(costData.totals);
     setMachines(machineData.machines);
+    setForm((current) => ({
+      ...current,
+      machine_id: current.machine_id || machineData.machines[0]?.id || "",
+    }));
   }
 
   useEffect(() => {

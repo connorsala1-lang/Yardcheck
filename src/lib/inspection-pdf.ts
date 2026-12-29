@@ -8,7 +8,12 @@ import {
   rgb,
   type RGB,
 } from "pdf-lib";
-import { getCheck, getDriver, getMachine } from "./db";
+import { companySettings, getCheck, getDriver, getMachine } from "./db";
+
+function companyLabel(): string {
+  const company = companySettings();
+  return [company.name, company.location].filter(Boolean).join(" · ");
+}
 import { formatDateTime, meterReading } from "./format";
 import { uploadsDir } from "./paths";
 import type { CheckItemResult, PrestartCheckDetail } from "./types";
@@ -136,7 +141,7 @@ function drawFooter(page: PDFPage, font: PDFFont, pageNumber: number, pageCount:
     thickness: 0.6,
     color: LINE,
   });
-  page.drawText("YardCheck locked inspection  ·  Kinglassie Plant Hire / KPH Fleet", {
+  page.drawText(`YardCheck locked inspection  ·  ${companyLabel()}`, {
     x: MARGIN,
     y: 16,
     size: 8,
@@ -193,7 +198,7 @@ export async function buildInspectionPdf(checkId: string): Promise<{
     font: bold,
     color: WHITE,
   });
-  ctx.page.drawText("Kinglassie Plant Hire / KPH Fleet Check Sheet", {
+  ctx.page.drawText(`${companyLabel()} Check Sheet`, {
     x: MARGIN,
     y: PAGE_HEIGHT - 54,
     size: 10,

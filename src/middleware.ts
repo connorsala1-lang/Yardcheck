@@ -13,6 +13,7 @@ const OFFICE_PREFIXES = [
   "/pricing",
   "/checks",
   "/feedback",
+  "/settings",
 ];
 
 function sessionSecret(): string | null {
@@ -61,6 +62,7 @@ function isPublicPath(pathname: string): boolean {
     pathname === "/login" ||
     pathname === "/api/health" ||
     pathname.startsWith("/api/auth/") ||
+    pathname === "/api/company" ||
     pathname.startsWith("/_next/") ||
     pathname === "/manifest.json" ||
     pathname === "/sw.js" ||

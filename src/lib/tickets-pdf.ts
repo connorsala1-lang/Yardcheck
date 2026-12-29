@@ -1,7 +1,12 @@
 import fs from "fs";
 import path from "path";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-import { getDriver, listDriverTickets } from "./db";
+import { companySettings, getDriver, listDriverTickets } from "./db";
+
+function companyLabel(): string {
+  const company = companySettings();
+  return [company.name, company.location].filter(Boolean).join(" · ");
+}
 import { formatDate, formatDateTime } from "./format";
 import { uploadsDir } from "./paths";
 import type { Driver, DriverTicket } from "./types";
@@ -124,7 +129,7 @@ export async function buildDriverTicketsPdf(driverId: string): Promise<{
     font,
     color: rgb(0.93, 0.9, 0.82),
   });
-  page.drawText("KPH Plant Hire · Fife", {
+  page.drawText(companyLabel(), {
     x: MARGIN,
     y: PAGE_HEIGHT - 70,
     size: 10,

@@ -540,6 +540,7 @@ function ensurePhase2Schema(db: SqliteDb) {
   addColumn(db, "defects", "fixed_photo_url", "TEXT");
   addColumn(db, "defects", "signed_off_by", "TEXT");
   addColumn(db, "defects", "signed_off_at", "TEXT");
+  addColumn(db, "prestart_checks", "company_name_snapshot", "TEXT");
   db.exec(`
     CREATE TABLE IF NOT EXISTS defect_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -612,6 +613,28 @@ function machineCount(db: SqliteDb): number {
   return (db.prepare("SELECT COUNT(*) AS n FROM machines").get() as { n: number }).n;
 }
 
+export function getMeta(key: string): string | null {
+  const row = getDb().prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+export function setMeta(key: string, value: string): void {
+  getDb()
+    .prepare(
+      `INSERT INTO meta (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    )
+    .run(key, value);
+}
+
+export function companySettings(): { name: string; location: string; phone: string } {
+  return {
+    name: getMeta("company_name") || process.env.YARDCHECK_COMPANY_NAME || "YardCheck",
+    location: getMeta("company_location") || "",
+    phone: getMeta("company_phone") || "",
+  };
+}
+
 function seedIfEmpty(db: SqliteDb) {
   if (machineCount(db) > 0) return;
 
@@ -676,6 +699,22 @@ function seedIfEmpty(db: SqliteDb) {
   const tx = db.transaction(() => {
     // Recheck inside the transaction so a concurrent cold start cannot seed twice.
     if (machineCount(db) > 0) return;
+    const storedMode = db.prepare("SELECT value FROM meta WHERE key = 'seed_demo'").get() as
+      | { value: string }
+      | undefined;
+    const seedDemo = storedMode ? storedMode.value !== "false" : process.env.YARDCHECK_SEED_DEMO !== "false";
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('seed_demo', ?)").run(seedDemo ? "true" : "false");
+    if (!seedDemo) {
+      const insertItem = db.prepare(`
+        INSERT OR IGNORE INTO check_items_master (category, item_order, check_item, critical_stop_work)
+        VALUES (?, ?, ?, ?)
+      `);
+      for (const item of SEED_CHECK_ITEMS) insertItem.run(item[0], item[1], item[2], item[3] ? 1 : 0);
+      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('company_name', ?)").run(
+        process.env.YARDCHECK_COMPANY_NAME || "YardCheck",
+      );
+      return;
+    }
 
     for (const machine of SEED_MACHINES) {
       insertMachine.run({
@@ -831,6 +870,12 @@ function seedIfEmpty(db: SqliteDb) {
   tx();
 }
 
+function demoSeedEnabled(db: SqliteDb): boolean {
+  const row = db.prepare("SELECT value FROM meta WHERE key = 'seed_demo'").get() as { value: string } | undefined;
+  if (row) return row.value !== "false";
+  return process.env.YARDCHECK_SEED_DEMO !== "false";
+}
+
 function ensureFleetExtensions(db: SqliteDb) {
   const stamp = nowIso();
   db.prepare(
@@ -858,6 +903,7 @@ function ensureFleetExtensions(db: SqliteDb) {
       @pmi_6wk_due_date, @status, @created_at, @updated_at
     )
   `);
+  if (!demoSeedEnabled(db)) return;
   for (const vehicle of SEED_ROAD_VEHICLES) {
     insertVehicle.run({
       ...vehicle,
@@ -893,23 +939,32 @@ function seedAuthAccounts(db: SqliteDb) {
     .get(SEED_OFFICE_USER.email) as
     | { id: number; password_hash: string; session_version: number }
     | undefined;
-  if (!office) {
+  const officeEmail = process.env.YARDCHECK_OFFICE_EMAIL?.trim() || SEED_OFFICE_USER.email;
+  const officeRow = office ?? (db
+    .prepare("SELECT id, password_hash, session_version FROM office_users WHERE email = ?")
+    .get(officeEmail) as { id: number; password_hash: string; session_version: number } | undefined);
+  if (!officeRow) {
     db.prepare(
       `INSERT INTO office_users (email, name, role, password_hash, session_version, created_at)
        VALUES (?, ?, ?, ?, 1, ?)`,
     ).run(
-      SEED_OFFICE_USER.email,
+      officeEmail,
       SEED_OFFICE_USER.name,
       SEED_OFFICE_USER.role,
       hashSecret(credentials?.officePassword || randomFallbackSecret()),
       nowIso(),
     );
-  } else if (credentials?.officePassword && !verifySecret(credentials.officePassword, office.password_hash)) {
+  } else if (
+    officeRow &&
+    credentials?.officePassword &&
+    !verifySecret(credentials.officePassword, officeRow.password_hash)
+  ) {
     db.prepare(
       "UPDATE office_users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?",
-    ).run(hashSecret(credentials.officePassword), office.id);
+    ).run(hashSecret(credentials.officePassword), officeRow.id);
   }
 
+  if (!demoSeedEnabled(db)) return;
   for (const driver of SEED_DRIVERS) {
     const row = db
       .prepare("SELECT id, login_email, pin_hash, session_version FROM drivers WHERE id = ?")
@@ -937,6 +992,7 @@ function randomFallbackSecret(): string {
 }
 
 function seedDriverTickets(db: SqliteDb) {
+  if (!demoSeedEnabled(db)) return;
   const insert = db.prepare(`
     INSERT OR IGNORE INTO driver_tickets (
       id, driver_id, ticket_type, title, card_number, expiry_date, photo_path, created_at
@@ -966,6 +1022,7 @@ function daysAgoIso(days: number, hour = 8): string {
 }
 
 function seedServiceTracking(db: SqliteDb) {
+  if (!demoSeedEnabled(db)) return;
   const machines = db.prepare("SELECT * FROM machines").all() as Record<string, unknown>[];
   const update = db.prepare(`
     UPDATE machines
@@ -1057,6 +1114,7 @@ function seedServiceTracking(db: SqliteDb) {
 }
 
 function seedFeedback(db: SqliteDb) {
+  if (!demoSeedEnabled(db)) return;
   const insert = db.prepare(`
     INSERT OR IGNORE INTO app_feedback (
       id, user_id, user_name, user_role, category, message, page_path, photo_path, status, office_note, created_at
