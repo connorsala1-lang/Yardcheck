@@ -118,6 +118,7 @@ export async function middleware(request: NextRequest) {
     if (
       pathname === "/api/dashboard" ||
       pathname === "/api/compliance" ||
+      pathname.startsWith("/api/office/") ||
       (pathname === "/api/feedback" && request.method !== "POST") ||
       pathname.startsWith("/api/feedback/")
     ) {

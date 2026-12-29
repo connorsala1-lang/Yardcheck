@@ -7,16 +7,22 @@ import { FeedbackModal } from "@/components/FeedbackModal";
 import { pendingOutboxCount, startOutboxSync } from "@/lib/offline-sync";
 
 const NAV = [
-  { href: "/", label: "Dashboard", short: "Home" },
-  { href: "/check", label: "Check sheet", short: "Check" },
+  { href: "/", label: "Today", short: "Today" },
   { href: "/fleet", label: "Fleet", short: "Fleet" },
   { href: "/defects", label: "Defects", short: "Defects" },
+  { href: "/checks", label: "Check history", short: "History" },
   { href: "/drivers", label: "Drivers", short: "Drivers" },
-  { href: "/compliance", label: "Fleet Compliance", short: "Alerts" },
-  { href: "/checklists", label: "Checklist Manager", short: "Lists" },
-  { href: "/feedback", label: "Feedback", short: "Inbox" },
-  { href: "/costing", label: "Job costing", short: "Costs" },
-  { href: "/pricing", label: "Pricing", short: "Plans" },
+];
+
+const MORE = [
+  { href: "/check", label: "Start a check" },
+  { href: "/operator", label: "Operator Mode" },
+  { href: "/compliance", label: "Fleet Compliance" },
+  { href: "/checklists", label: "Checklist Manager" },
+  { href: "/feedback", label: "Feedback inbox" },
+  { href: "/costing", label: "Job costing" },
+  { href: "/pricing", label: "Plans" },
+  { href: "/drivers", label: "Drivers" },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -155,6 +161,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               }`}
             >
               {item.label}
+            </Link>
+          ))}
+          {MORE.filter((item) => item.href !== "/drivers").map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className="block rounded-xl px-4 py-3 font-semibold text-white/85 hover:bg-white/10"
+            >
+              {item.label}
               {item.href === "/feedback" && newFeedback > 0 ? ` (${newFeedback})` : ""}
             </Link>
           ))}
@@ -216,12 +231,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onClick={() => setMoreOpen((open) => !open)}
             className="py-3 text-center text-xs font-bold text-white/75"
           >
-            More
+            More{newFeedback > 0 ? ` (${newFeedback})` : ""}
           </button>
         </div>
         {moreOpen && (
           <div className="grid grid-cols-2 gap-2 p-3 border-t border-white/10 bg-[var(--slate-2)]">
-            {NAV.slice(4).map((item) => (
+            {MORE.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
@@ -229,15 +244,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className="rounded-xl bg-white/5 px-3 py-3 text-sm font-semibold"
               >
                 {item.label}
+                {item.href === "/feedback" && newFeedback > 0 ? ` (${newFeedback})` : ""}
               </Link>
             ))}
-            <Link
-              href="/checks"
-              onClick={() => setMoreOpen(false)}
-              className="rounded-xl bg-white/5 px-3 py-3 text-sm font-semibold"
-            >
-              Check history
-            </Link>
             <button
               type="button"
               onClick={signOut}

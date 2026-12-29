@@ -1,127 +1,149 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { StatusBadge } from "@/components/StatusBadge";
+import { useEffect, useMemo, useState } from "react";
+import { CheckPdfButton } from "@/components/CheckPdf";
 import { api } from "@/lib/api";
 import { formatDateTime, gbp } from "@/lib/format";
-import type { ComplianceAlert, DashboardStats } from "@/lib/types";
+import type { DashboardStats, LatestCheckSummary } from "@/lib/types";
 
-export default function DashboardPage() {
+type TodayPayload = {
+  counts: { good: number; defective: number; unchecked: number };
+  actions: Array<{ id: string; machine_id: string; title: string; detail: string }>;
+  tiles: Array<{
+    id: string;
+    name: string;
+    status: string;
+    bucket: "good" | "defective" | "unchecked";
+    latest_check: LatestCheckSummary | null;
+  }>;
+};
+
+export default function TodayPage() {
+  const [today, setToday] = useState<TodayPayload | null>(null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [alerts, setAlerts] = useState<ComplianceAlert[]>([]);
+  const [filter, setFilter] = useState<"all" | "good" | "defective" | "unchecked">("all");
+  const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState("");
 
+  async function load() {
+    const [todayData, dashboard] = await Promise.all([
+      api<TodayPayload>("/api/office/today"),
+      api<{ stats: DashboardStats }>("/api/dashboard"),
+    ]);
+    setToday(todayData);
+    setStats(dashboard.stats);
+  }
+
   useEffect(() => {
-    api<{ stats: DashboardStats; alerts: ComplianceAlert[] }>("/api/dashboard")
-      .then((data) => {
-        setStats(data.stats);
-        setAlerts(data.alerts);
-      })
-      .catch((err: Error) => setError(err.message));
+    load().catch((err: Error) => setError(err.message));
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") load().catch(() => undefined);
+    }, 60000);
+    const onFocus = () => load().catch(() => undefined);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
   }, []);
 
-  if (error) return <p className="font-bold text-[var(--red)]">{error}</p>;
-  if (!stats) return <p>Loading yard dashboard…</p>;
+  const tiles = useMemo(() => {
+    if (!today) return [];
+    const needle = query.trim().toLowerCase();
+    return today.tiles.filter((tile) => {
+      if (filter !== "all" && tile.bucket !== filter) return false;
+      if (!needle) return true;
+      return `${tile.id} ${tile.name}`.toLowerCase().includes(needle);
+    });
+  }, [today, filter, query]);
 
-  const cards = [
-    { label: "Fleet compliance", value: `${stats.compliance_pct}%`, href: "/fleet?filter=noncompliant" },
-    { label: "Open red defects", value: String(stats.open_red_defects), href: "/defects?tab=red" },
-    { label: "Orange watchlist", value: String(stats.orange_watchlist), href: "/defects?tab=orange" },
-    {
-      label: "LOLER overdue / due soon",
-      value: `${stats.loler_overdue} / ${stats.loler_due_soon}`,
-      href: "/fleet?filter=loler",
-    },
-    { label: "Monthly maintenance", value: gbp(stats.monthly_maintenance_spend), href: "/costing" },
-    { label: "Machines stopped", value: String(stats.stopped_count), href: "/fleet?filter=stopped" },
-  ];
+  if (error) return <p className="font-bold text-[var(--red)]">{error}</p>;
+  if (!today || !stats) return <p>Loading today…</p>;
+
+  const actions = showAll ? today.actions : today.actions.slice(0, 10);
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-sm font-bold uppercase tracking-wide text-[var(--ink-soft)]">
-            Owner dashboard
-          </p>
-          <h1 className="display text-4xl sm:text-5xl">KPH yard this morning</h1>
+          <p className="text-sm font-bold uppercase tracking-wide text-[var(--ink-soft)]">Office</p>
+          <h1 className="display text-4xl sm:text-5xl">Today</h1>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href="/operator" className="yard-btn yard-btn-primary">
-            Operator Mode
-          </Link>
-          <Link href="/check" className="yard-btn yard-btn-dark">
-            Open check sheet
-          </Link>
+          <Link href="/check" className="yard-btn yard-btn-dark">Start a check</Link>
+          <Link href="/operator" className="yard-btn yard-btn-primary">Operator Mode</Link>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-        {cards.map((card) => (
-          <Link key={card.label} href={card.href} className="yard-card p-4 block">
-            <div className="text-xs font-bold uppercase tracking-wide text-[var(--ink-soft)]">
-              {card.label}
-            </div>
-            <div className="display text-4xl mt-1">{card.value}</div>
-          </Link>
+      <div className="grid grid-cols-3 gap-3">
+        {[
+          ["good", "Good", today.counts.good],
+          ["defective", "Defective", today.counts.defective],
+          ["unchecked", "Not checked today", today.counts.unchecked],
+        ].map(([id, label, value]) => (
+          <button
+            key={id}
+            type="button"
+            className="yard-card p-4 text-left"
+            onClick={() => setFilter(id as typeof filter)}
+          >
+            <div className="text-sm font-bold">{label}</div>
+            <div className="display text-4xl">{value}</div>
+          </button>
         ))}
       </div>
 
-      <section className="yard-card p-4">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="display text-3xl">Compliance alerts</h2>
-          <Link href="/compliance" className="font-bold text-[var(--amber)]">
-            View all
+      <section className="yard-card p-4 space-y-3">
+        <h2 className="display text-3xl">Needs action</h2>
+        {actions.map((action) => (
+          <Link key={action.id} href={`/fleet/${action.machine_id}`} className="block rounded-xl bg-[#f7f1e4] p-3">
+            <div className="font-bold">{action.title}</div>
+            <div>{action.detail}</div>
           </Link>
-        </div>
-        <div className="mt-3 space-y-2">
-          {alerts.slice(0, 6).map((alert) => (
-            <div
-              key={`${alert.machine_id}-${alert.kind}`}
-              className="flex items-center justify-between gap-3 rounded-xl bg-[#f7f1e4] px-3 py-3"
-            >
-              <div>
-                <div className="font-bold">
-                  {alert.machine_id} · {alert.kind}
+        ))}
+        {today.actions.length > 10 && (
+          <button type="button" className="yard-btn yard-btn-ghost" onClick={() => setShowAll(true)}>
+            Show all
+          </button>
+        )}
+      </section>
+
+      <section className="space-y-3">
+        <input className="yard-input" placeholder="Search machines" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <div className="grid gap-3 md:grid-cols-2">
+          {tiles.map((tile) => (
+            <article key={tile.id} className="yard-card p-4 space-y-2">
+              <Link href={`/fleet/${tile.id}`} className="block">
+                <div className="display text-3xl">{tile.id}</div>
+                <div className="font-bold">{tile.name}</div>
+                <div>
+                  {tile.bucket === "good" ? "Good" : tile.bucket === "defective" ? "Defective" : "Not checked today"}
                 </div>
-                <div className="text-sm text-[var(--ink-soft)]">{alert.detail}</div>
-              </div>
-              <StatusBadge
-                value={alert.bucket === "overdue" ? "Stopped" : "Orange"}
-              />
-            </div>
+                <div className="text-sm">
+                  {tile.latest_check
+                    ? `Last check ${formatDateTime(tile.latest_check.date_time)}`
+                    : "No check yet"}
+                </div>
+              </Link>
+              <CheckPdfButton check={tile.latest_check} />
+            </article>
           ))}
-          {alerts.length === 0 && <p>No LOLER, PUWER or service alerts in the next 30 days.</p>}
         </div>
       </section>
 
-      <section className="yard-card p-4">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="display text-3xl">Recent checks</h2>
-          <Link href="/checks" className="font-bold text-[var(--amber)]">
-            History
-          </Link>
+      <details className="yard-card p-4">
+        <summary className="display text-3xl">More figures</summary>
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          <Link href="/fleet?filter=noncompliant" className="yard-card p-3">Fleet compliance {stats.compliance_pct}%</Link>
+          <Link href="/defects?tab=red" className="yard-card p-3">Open red defects {stats.open_red_defects}</Link>
+          <Link href="/defects?tab=orange" className="yard-card p-3">Orange watchlist {stats.orange_watchlist}</Link>
+          <Link href="/fleet?filter=loler" className="yard-card p-3">LOLER {stats.loler_overdue} / {stats.loler_due_soon}</Link>
+          <Link href="/costing" className="yard-card p-3">Monthly maintenance {gbp(stats.monthly_maintenance_spend)}</Link>
+          <Link href="/fleet?filter=stopped" className="yard-card p-3">Machines stopped {stats.stopped_count}</Link>
         </div>
-        <div className="mt-3 divide-y divide-[var(--line)]">
-          {stats.recent_checks.map((check) => (
-            <Link
-              key={check.id}
-              href={`/checks/${check.id}`}
-              className="flex items-center justify-between gap-3 py-3"
-            >
-              <div>
-                <div className="font-bold">
-                  {check.machine_id} · {check.operator_name}
-                </div>
-                <div className="text-sm text-[var(--ink-soft)]">
-                  {formatDateTime(check.date_time)}
-                </div>
-              </div>
-              <StatusBadge value={check.overall_status} />
-            </Link>
-          ))}
-        </div>
-      </section>
+      </details>
     </div>
   );
 }
