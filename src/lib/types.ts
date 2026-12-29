@@ -153,6 +153,7 @@ export interface CustomCheckItem {
   category_group: string;
   active: boolean;
   created_at: string;
+  section?: string;
 }
 
 export type TicketStatus = "VALID" | "EXPIRING SOON" | "EXPIRED";
@@ -211,6 +212,8 @@ export interface CheckItemMaster {
   critical_stop_work: boolean;
   custom?: boolean;
   category_group?: string;
+  section?: string;
+  item_key?: string;
 }
 
 export interface CheckItemResult {
@@ -326,6 +329,10 @@ export interface CheckSubmitItem {
   red_severity?: DefectSeverity;
   red_description?: string;
   photo_url?: string;
+  item_key?: string;
+  answer_source?: string;
+  reason_code?: string;
+  cannot_photo?: boolean;
 }
 
 export interface CheckSubmitPayload {
@@ -336,6 +343,14 @@ export interface CheckSubmitPayload {
   notes?: string;
   items: CheckSubmitItem[];
   idempotency_key?: string | null;
+  schema_version?: number;
+  machine_photo_url?: string | null;
+  machine_photo_missing_reason?: string | null;
+  spot_item_key?: string | null;
+  started_at?: string | null;
+  submitted_at?: string | null;
+  duration_seconds?: number | null;
+  defect_reviews?: Array<{ defect_id: string; outcome: "still_there" | "now_ok" | "worse" }>;
 }
 
 export const PLANS = [

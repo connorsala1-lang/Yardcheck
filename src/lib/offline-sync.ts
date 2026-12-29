@@ -38,17 +38,27 @@ async function postCheck(item: OutboxItem): Promise<{ id: string; idempotency_ke
     let photo_url = answer.photo_url;
     if (!photo_url && answer.photo_id) {
       const photo = await loadPhotoBlob(answer.photo_id);
-      if (photo) photo_url = await uploadBlob(photo.blob);
+      if (!photo) throw new Error("A saved photo is missing on this phone");
+      photo_url = await uploadBlob(photo.blob);
     }
     items.push({ ...answer, photo_url });
   }
+  let machinePhoto = item.payload.machine_photo_url;
+  if (!machinePhoto && item.payload.machine_photo_id) {
+    const photo = await loadPhotoBlob(item.payload.machine_photo_id);
+    if (!photo) throw new Error("The machine photo is missing on this phone");
+    machinePhoto = await uploadBlob(photo.blob);
+  }
   const { putOutboxItem } = await import("./offline-store");
-  await putOutboxItem({ ...item, payload: { ...item.payload, items } });
+  await putOutboxItem({
+    ...item,
+    payload: { ...item.payload, items, machine_photo_url: machinePhoto },
+  });
   const response = await fetch("/api/checks", {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...item.payload, items }),
+    body: JSON.stringify({ ...item.payload, items, machine_photo_url: machinePhoto || item.payload.machine_photo_url }),
   });
   if (response.status === 401) {
     const error = new Error("Sign in required");

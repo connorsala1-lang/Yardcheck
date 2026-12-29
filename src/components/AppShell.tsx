@@ -30,6 +30,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [needsLogin, setNeedsLogin] = useState(false);
   const loginPage = pathname === "/login";
   const operatorMode = pathname === "/operator" || pathname.startsWith("/operator/");
+  const checking = pathname.startsWith("/operator/check/") || pathname.startsWith("/check");
 
   useEffect(() => {
     if (loginPage || operatorMode) return;
@@ -81,11 +82,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="text-[11px] text-white/70">Operator Mode</div>
           </Link>
           <div className="flex items-center gap-2">
-            {pendingSync > 0 && (
-              <span className="rounded-full bg-[var(--amber)] px-2 py-1 text-xs font-extrabold text-[var(--ink)]">
-                {pendingSync} pending
-              </span>
-            )}
+            <span className="rounded-full bg-[var(--amber)] px-2 py-1 text-xs font-extrabold text-[var(--ink)]">
+              {pendingSync > 0 ? `${pendingSync} waiting to send` : "All sent"}
+            </span>
             {syncNote && (
               <span className="rounded-full bg-[var(--green-bg)] px-2 py-1 text-xs font-extrabold text-[var(--green)]">
                 {syncNote}
@@ -112,7 +111,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             Your session expired. Sign in again to send the check saved on this phone.
           </p>
         )}
-        <main className="px-4 py-5 sm:px-6 max-w-3xl mx-auto pb-10">{children}</main>
+        <main className={`px-4 py-5 sm:px-6 max-w-3xl mx-auto ${checking ? "pb-10" : "pb-28"}`}>{children}</main>
+        {!checking && (
+          <nav className="no-print fixed bottom-0 inset-x-0 z-40 grid grid-cols-3 border-t border-white/10 bg-[var(--slate)] text-white pb-[env(safe-area-inset-bottom)]">
+            {[
+              ["/operator", "Check"],
+              ["/operator/tickets", "Tickets"],
+              ["/operator/me", "Me"],
+            ].map(([href, label]) => (
+              <Link
+                key={href}
+                href={href}
+                className={`py-4 text-center text-base font-bold ${pathname === href ? "text-[var(--amber-2)]" : "text-white"}`}
+              >
+                {label}
+              </Link>
+            ))}
+          </nav>
+        )}
         <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
       </div>
     );

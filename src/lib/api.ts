@@ -16,7 +16,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     window.location.href = "/login";
   }
   if (!response.ok) {
-    throw new Error(data.error || `Request failed (${response.status})`);
+    const error = new Error(data.error || `Request failed (${response.status})`) as Error & {
+      status?: number;
+    };
+    error.status = response.status;
+    throw error;
   }
   return data as T;
 }

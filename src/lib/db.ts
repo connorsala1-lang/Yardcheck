@@ -42,6 +42,8 @@ import {
 } from "./types";
 import { customScopeForMachine } from "./fleet";
 import { londonToday } from "./london";
+import { sectionForItem } from "./check-sections";
+import { defectDescription, worthALookThreshold } from "./check-flow";
 import {
   addMonthsIso,
   predictService,
@@ -435,6 +437,7 @@ function migrate(db: SqliteDb) {
   ensureDriverColumns(db);
   ensureOfficeColumns(db);
   ensureCheckColumns(db);
+  ensurePhase2Schema(db);
 }
 
 function ensureDriverColumns(db: SqliteDb) {
@@ -466,6 +469,45 @@ function ensureOfficeColumns(db: SqliteDb) {
   if (!columns.has("session_version")) {
     db.exec("ALTER TABLE office_users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1");
   }
+}
+
+function addColumn(db: SqliteDb, table: string, name: string, ddl: string) {
+  const columns = new Set(
+    (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((column) => column.name),
+  );
+  if (!columns.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${ddl}`);
+}
+
+function ensurePhase2Schema(db: SqliteDb) {
+  addColumn(db, "check_items_master", "section", "TEXT");
+  addColumn(db, "check_items_master", "display_order", "INTEGER");
+  addColumn(db, "custom_check_items", "section", "TEXT NOT NULL DEFAULT 'walkaround'");
+  addColumn(db, "prestart_checks", "schema_version", "INTEGER NOT NULL DEFAULT 1");
+  addColumn(db, "prestart_checks", "machine_photo_url", "TEXT");
+  addColumn(db, "prestart_checks", "machine_photo_missing_reason", "TEXT");
+  addColumn(db, "prestart_checks", "spot_item_key", "TEXT");
+  addColumn(db, "prestart_checks", "started_at", "TEXT");
+  addColumn(db, "prestart_checks", "received_at", "TEXT");
+  addColumn(db, "prestart_checks", "duration_seconds", "INTEGER");
+  addColumn(db, "prestart_checks", "review_flags", "TEXT");
+  addColumn(db, "check_item_results", "item_key", "TEXT");
+  addColumn(db, "check_item_results", "section", "TEXT");
+  addColumn(db, "check_item_results", "answer_source", "TEXT");
+  addColumn(db, "check_item_results", "reason_code", "TEXT");
+  addColumn(db, "defects", "item_key", "TEXT");
+  addColumn(db, "defects", "reason_code", "TEXT");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS defect_reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      defect_id TEXT NOT NULL REFERENCES defects(id),
+      check_id TEXT NOT NULL REFERENCES prestart_checks(id),
+      outcome TEXT NOT NULL CHECK (outcome IN ('still_there','now_ok','worse')),
+      created_at TEXT NOT NULL,
+      UNIQUE(defect_id, check_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_defects_machine_status ON defects(machine_id, status);
+    CREATE INDEX IF NOT EXISTS idx_checks_driver_time ON prestart_checks(driver_id, date_time);
+  `);
 }
 
 function ensureCheckColumns(db: SqliteDb) {
@@ -985,6 +1027,21 @@ function seedFeedback(db: SqliteDb) {
   }
 }
 
+function backfillPhase2(db: SqliteDb) {
+  const items = db.prepare("SELECT id, category, item_order, section FROM check_items_master").all() as Array<{
+    id: number;
+    category: string;
+    item_order: number;
+    section: string | null;
+  }>;
+  const update = db.prepare("UPDATE check_items_master SET section = ?, display_order = ? WHERE id = ?");
+  for (const item of items) {
+    if (!item.section) {
+      update.run(sectionForItem(item.category, item.item_order), item.item_order, item.id);
+    }
+  }
+}
+
 function initializeDatabase(db: SqliteDb) {
   db.pragma("busy_timeout = 15000");
   db.pragma("foreign_keys = ON");
@@ -998,6 +1055,7 @@ function initializeDatabase(db: SqliteDb) {
     seedDriverTickets(db);
     seedServiceTracking(db);
     seedFeedback(db);
+    backfillPhase2(db);
   });
   // BEGIN IMMEDIATE serializes cold-start schema creation and seeding.
   init.immediate();
@@ -1513,6 +1571,8 @@ export function listCheckItems(category?: string): CheckItemMaster[] {
     item_order: Number(row.item_order),
     check_item: String(row.check_item),
     critical_stop_work: asBool(row.critical_stop_work),
+    section: (row.section as string | null) ?? sectionForItem(String(row.category), Number(row.item_order)),
+    item_key: `master:${Number(row.id)}`,
   }));
 }
 
@@ -1525,6 +1585,7 @@ function mapCustomCheckItem(row: Record<string, unknown>): CustomCheckItem {
     category_group: String(row.category_group || "Office Custom Checks"),
     active: asBool(row.active),
     created_at: String(row.created_at),
+    section: (row.section as string | null) ?? "walkaround",
   };
 }
 
@@ -1619,6 +1680,8 @@ export function listSheetItems(machine: Machine): CheckItemMaster[] {
       critical_stop_work: false,
       custom: true,
       category_group: item.category_group,
+      section: item.section || "walkaround",
+      item_key: `custom:${item.id}`,
     }));
   return [...master, ...customItems];
 }
@@ -1710,18 +1773,46 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
     if (item.critical_stop_work && answer.result === "NA") {
       throw new Error(`Critical item ${item.item_order} cannot be marked N/A`);
     }
-    if (answer.result === "Orange" && !answer.orange_note?.trim()) {
-      throw new Error(`Orange item ${item.item_order} needs a watchlist note`);
-    }
-    if (answer.result === "Red") {
-      if (!answer.red_description?.trim()) {
-        throw new Error(`Red item ${item.item_order} needs a defect description`);
+    if (answer.result === "Orange" || answer.result === "Red") {
+      const generated = defectDescription({
+        reason: answer.reason_code,
+        note: answer.result === "Orange" ? answer.orange_note : answer.red_description,
+        photo: Boolean(answer.photo_url?.trim()),
+        cannotPhoto: Boolean(answer.cannot_photo),
+      });
+      if (answer.result === "Orange" && !answer.orange_note?.trim() && !generated) {
+        throw new Error(`Orange item ${item.item_order} needs a watchlist note`);
       }
-      if (
-        answer.red_severity !== "Safe to use" &&
-        answer.red_severity !== "Stop work immediately"
-      ) {
-        throw new Error(`Red item ${item.item_order} needs a severity`);
+      if (answer.result === "Orange" && !answer.orange_note?.trim()) {
+        answer.orange_note = generated;
+      }
+      if (answer.result === "Red") {
+        if (!answer.red_description?.trim() && !generated) {
+          throw new Error(`Red item ${item.item_order} needs a defect description`);
+        }
+        if (!answer.red_description?.trim()) answer.red_description = generated;
+        if (
+          answer.red_severity !== "Safe to use" &&
+          answer.red_severity !== "Stop work immediately"
+        ) {
+          throw new Error(`Red item ${item.item_order} needs a severity`);
+        }
+      }
+      if (answer.photo_url?.startsWith("blob:")) {
+        throw new Error("Photo uploads must finish before the check is saved");
+      }
+    }
+  }
+
+  if (payload.schema_version === 2) {
+    if (!payload.machine_photo_url && !payload.machine_photo_missing_reason) {
+      throw new Error("Take a photo of the machine, or say why you cannot");
+    }
+    if (payload.spot_item_key) {
+      const spot = master.find((item) => item.item_key === payload.spot_item_key);
+      const answer = spot ? byOrder.get(spot.item_order) : undefined;
+      if (!spot || !answer || answer.answer_source !== "individual") {
+        throw new Error("Answer the spot check yourself before submitting");
       }
     }
   }
@@ -1738,8 +1829,16 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
       ? "Safe to use"
       : null;
 
-  const checkId = nextPrefixedId(db, "prestart_checks", "CHK-", 4);
+    const checkId = nextPrefixedId(db, "prestart_checks", "CHK-", 4);
   const stamp = nowIso();
+  const submittedAt = (() => {
+    if (!payload.submitted_at) return stamp;
+    const client = new Date(payload.submitted_at).getTime();
+    if (!Number.isFinite(client)) return stamp;
+    const delta = client - Date.now();
+    if (delta > 5 * 60 * 1000 || delta < -7 * 24 * 60 * 60 * 1000) return stamp;
+    return new Date(client).toISOString();
+  })();
 
   const tx = db.transaction(() => {
     db.prepare(
@@ -1749,7 +1848,7 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       checkId,
-      stamp,
+      submittedAt,
       payload.machine_id,
       payload.driver_id ?? null,
       payload.operator_name.trim(),
@@ -1792,7 +1891,10 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
         answer.result === "Red" ? answer.red_description?.trim() || null : null,
         photo,
       );
-      if (answer.result === "Red" || answer.result === "Orange") {
+      if (
+        (answer.result === "Red" || answer.result === "Orange") &&
+        answer.answer_source !== "existing_defect"
+      ) {
         const defectId = nextPrefixedId(db, "defects", "DEF-", 3);
         insertDefect.run(
           defectId,
@@ -1848,6 +1950,43 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
       "check_sheet",
       payload.driver_id ?? null,
     );
+
+    const itemCount = master.length;
+    const flags: string[] = [];
+    if (payload.schema_version === 2) {
+      if (!payload.machine_photo_url) flags.push("machine_photo_missing");
+      if (payload.duration_seconds == null) flags.push("timing_missing");
+      else if (payload.duration_seconds < worthALookThreshold(itemCount)) flags.push("quick_check");
+      if (submittedAt === stamp && payload.submitted_at) flags.push("submitted_time_adjusted");
+    }
+    db.prepare(
+      `UPDATE prestart_checks
+       SET schema_version = ?, machine_photo_url = ?, machine_photo_missing_reason = ?,
+           spot_item_key = ?, started_at = ?, received_at = ?, duration_seconds = ?, review_flags = ?
+       WHERE id = ?`,
+    ).run(
+      payload.schema_version ?? 1,
+      payload.machine_photo_url ?? null,
+      payload.machine_photo_missing_reason ?? null,
+      payload.spot_item_key ?? null,
+      payload.started_at ?? null,
+      stamp,
+      payload.duration_seconds ?? null,
+      flags.length ? JSON.stringify(flags) : null,
+      checkId,
+    );
+    for (const review of payload.defect_reviews ?? []) {
+      const defect = db
+        .prepare("SELECT id, machine_id, status FROM defects WHERE id = ?")
+        .get(review.defect_id) as { id: string; machine_id: string; status: string } | undefined;
+      if (!defect || defect.machine_id !== payload.machine_id) {
+        throw new Error("That defect does not belong to this machine");
+      }
+      db.prepare(
+        `INSERT OR IGNORE INTO defect_reviews (defect_id, check_id, outcome, created_at)
+         VALUES (?, ?, ?, ?)`,
+      ).run(review.defect_id, checkId, review.outcome, stamp);
+    }
   });
 
   tx();

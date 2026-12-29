@@ -1,16 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { LockedCheckSheet } from "@/components/LockedCheckSheet";
-import { PhotoLightbox } from "@/components/PhotoLightbox";
 import { CameraButton } from "@/components/CameraButton";
 import { ClassBadge } from "@/components/ClassBadge";
+import { LockedCheckSheet } from "@/components/LockedCheckSheet";
+import { PhotoLightbox } from "@/components/PhotoLightbox";
 import { api, uploadPhoto } from "@/lib/api";
+import { CHECK_SECTIONS, sectionForItem, sectionLabel, type CheckSectionId } from "@/lib/check-sections";
+import { DEFECT_REASONS, defectDescription, displayRating, itemKey } from "@/lib/check-flow";
 import { meterLabel, meterReading } from "@/lib/format";
 import {
   cacheJson,
   clearDraft,
-  compressImage,
   draftKey,
   loadDraft,
   putOutboxItem,
@@ -18,10 +19,12 @@ import {
   saveDraft,
   savePhotoBlob,
 } from "@/lib/offline-store";
+import { currentReading } from "@/lib/reading";
 import type {
   CheckItemMaster,
   CheckResult,
   CheckSubmitItem,
+  Defect,
   DefectSeverity,
   Driver,
   Machine,
@@ -36,6 +39,10 @@ type DraftItem = {
   photo_url: string;
   photo_busy: boolean;
   photo_id?: string;
+  reason_code?: string;
+  cannot_photo?: boolean;
+  answer_source?: string;
+  show_change?: boolean;
 };
 
 const emptyDraft = (): DraftItem => ({
@@ -45,8 +52,16 @@ const emptyDraft = (): DraftItem => ({
   red_description: "",
   photo_url: "",
   photo_busy: false,
-  photo_id: undefined,
 });
+
+function pickSpot(items: CheckItemMaster[], defectOrders: Set<number>): string {
+  const critical = items.filter((item) => item.critical_stop_work && !defectOrders.has(item.item_order));
+  const pool = critical.length ? critical : items.filter((item) => !defectOrders.has(item.item_order));
+  if (!pool.length) return "";
+  const bytes = new Uint32Array(1);
+  crypto.getRandomValues(bytes);
+  return itemKey(pool[bytes[0] % pool.length]);
+}
 
 export function CheckSheet({
   initialMachineId,
@@ -59,12 +74,13 @@ export function CheckSheet({
 }) {
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [machines, setMachines] = useState<Machine[]>([]);
-  const [driverId, setDriverId] = useState(initialDriverId ?? (operatorMode ? "DRV-01" : ""));
+  const [driverId, setDriverId] = useState(initialDriverId ?? "");
   const [allFleet, setAllFleet] = useState(!operatorMode && !initialDriverId);
   const [machineId, setMachineId] = useState(initialMachineId ?? "");
   const [items, setItems] = useState<CheckItemMaster[]>([]);
   const [drafts, setDrafts] = useState<Record<number, DraftItem>>({});
   const [engineHours, setEngineHours] = useState("");
+  const [editingReading, setEditingReading] = useState(false);
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -73,7 +89,19 @@ export function CheckSheet({
   const [lockedDriver, setLockedDriver] = useState(false);
   const [offlineBanner, setOfflineBanner] = useState("");
   const [pendingLock, setPendingLock] = useState(false);
-  const [pendingKey, setPendingKey] = useState("");
+  const [machinePhoto, setMachinePhoto] = useState("");
+  const [machinePhotoId, setMachinePhotoId] = useState("");
+  const [machinePhotoMissing, setMachinePhotoMissing] = useState("");
+  const [spotKey, setSpotKey] = useState("");
+  const [openDefects, setOpenDefects] = useState<Defect[]>([]);
+  const [defectAnswers, setDefectAnswers] = useState<Record<string, "still_there" | "now_ok" | "worse">>({});
+  const [problemOrder, setProblemOrder] = useState<number | null>(null);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [undoSection, setUndoSection] = useState<{ section: string; orders: number[] } | null>(null);
+  const [startedAt] = useState(() => new Date().toISOString());
+  const [idempotencyKey] = useState(() => crypto.randomUUID());
+
+  const ownerKey = driverId || "office";
 
   useEffect(() => {
     Promise.all([
@@ -86,46 +114,24 @@ export function CheckSheet({
         setMachines(machineData.machines);
         if (session.user.role === "driver" && session.driver) {
           window.localStorage.setItem("yc_driver_id", session.driver.id);
-          await cacheJson(`driver:${session.driver.id}`, session.driver);
-          await cacheJson(`machines:${session.driver.id}`, machineData.machines);
           setLockedDriver(true);
           setDriverId(session.driver.id);
           setAllFleet(false);
-          if (
-            initialMachineId &&
-            !session.driver.assigned_machine_ids.includes(initialMachineId)
-          ) {
-            setError(
-              "This machine is not assigned to your profile. Ask the office if you need to check it.",
-            );
+          if (initialMachineId && !session.driver.assigned_machine_ids.includes(initialMachineId)) {
+            setError("This machine is not assigned to your profile. Ask the office if you need to check it.");
             setMachineId("");
           }
         }
       })
       .catch(async (err: Error) => {
-        const driverIdStored = window.localStorage.getItem("yc_driver_id") || "";
-        const cachedDriver = driverIdStored
-          ? await readCachedJson<Driver>(`driver:${driverIdStored}`)
-          : undefined;
-        const cachedMachines = driverIdStored
-          ? await readCachedJson<Machine[]>(`machines:${driverIdStored}`)
-          : undefined;
+        const stored = window.localStorage.getItem("yc_driver_id") || "";
+        const cachedDriver = stored ? await readCachedJson<Driver>(`driver:${stored}`) : undefined;
+        const cachedMachines = stored ? await readCachedJson<Machine[]>(`machines:${stored}`) : undefined;
         if (cachedDriver && cachedMachines) {
           setDrivers([cachedDriver]);
           setMachines(cachedMachines);
           setLockedDriver(true);
           setDriverId(cachedDriver.id);
-          setAllFleet(false);
-          if (
-            initialMachineId &&
-            !cachedDriver.assigned_machine_ids.includes(initialMachineId)
-          ) {
-            setError(
-              "This machine is not assigned to your profile. Ask the office if you need to check it.",
-            );
-            setMachineId("");
-          }
-          setOfflineBanner("Working offline from the last saved vehicle list.");
           return;
         }
         setError(err.message);
@@ -135,48 +141,36 @@ export function CheckSheet({
   const selectedDriver = drivers.find((driver) => driver.id === driverId) ?? null;
   const selectedMachine = machines.find((machine) => machine.id === machineId) ?? null;
 
-  const visibleMachines = useMemo(() => {
-    if (operatorMode) {
-      if (!selectedDriver) return [];
-      return machines.filter(
-        (machine) =>
-          selectedDriver.assigned_machine_ids.includes(machine.id) ||
-          machine.id === machineId,
-      );
-    }
-    if (allFleet || !selectedDriver) return machines;
-    return machines.filter(
-      (machine) =>
-        selectedDriver.assigned_machine_ids.includes(machine.id) ||
-        machine.id === machineId,
-    );
-  }, [allFleet, machines, selectedDriver, machineId, operatorMode]);
-
   useEffect(() => {
     if (!selectedMachine) {
       setItems([]);
       return;
     }
-    setEngineHours(
-      String(
-        selectedMachine.vehicle_class === "Plant"
-          ? selectedMachine.current_hours
-          : (selectedMachine.current_mileage ?? 0),
-      ),
-    );
+    setEngineHours(String(currentReading(selectedMachine)));
     const machineIdForSheet = selectedMachine.id;
-    api<{ items: CheckItemMaster[] }>(
-      `/api/check-items?machine_id=${encodeURIComponent(machineIdForSheet)}`,
-    )
-      .then(async (data) => {
-        if (driverId) await cacheJson(`items:${driverId}:${machineIdForSheet}`, data.items);
+    Promise.all([
+      api<{ items: CheckItemMaster[] }>(`/api/check-items?machine_id=${encodeURIComponent(machineIdForSheet)}`),
+      api<{ defects: Defect[] }>(`/api/operator/machines/${encodeURIComponent(machineIdForSheet)}/defects`).catch(
+        () => ({ defects: [] as Defect[] }),
+      ),
+    ])
+      .then(async ([data, defectData]) => {
+        await cacheJson(`items:${ownerKey}:${machineIdForSheet}`, data.items);
         setItems(data.items);
+        setOpenDefects(defectData.defects);
         const next: Record<number, DraftItem> = {};
         for (const item of data.items) next[item.item_order] = emptyDraft();
-        const saved = driverId ? await loadDraft(draftKey(driverId, machineIdForSheet)) : undefined;
+        const saved = await loadDraft(draftKey(ownerKey, machineIdForSheet));
+        const defectOrders = new Set(
+          defectData.defects.map((defect) => defect.item_order).filter((order): order is number => order != null),
+        );
         if (saved) {
-          setEngineHours(saved.engineHours);
+          setEngineHours(saved.engineHours || String(currentReading(selectedMachine)));
           setNotes(saved.notes);
+          setSpotKey(saved.spotKey || pickSpot(data.items, defectOrders));
+          setMachinePhoto(saved.machinePhoto || "");
+          setMachinePhotoId(saved.machinePhotoId || "");
+          setMachinePhotoMissing(saved.machinePhotoMissing || "");
           for (const item of data.items) {
             if (saved.drafts[item.item_order]) {
               next[item.item_order] = {
@@ -188,74 +182,55 @@ export function CheckSheet({
               };
             }
           }
+        } else {
+          setSpotKey(pickSpot(data.items, defectOrders));
         }
         setDrafts(next);
       })
       .catch(async (err: Error) => {
-        const cached = driverId
-          ? await readCachedJson<CheckItemMaster[]>(`items:${driverId}:${machineIdForSheet}`)
-          : undefined;
-        if (cached) {
-          setItems(cached);
-          const next: Record<number, DraftItem> = {};
-          for (const item of cached) next[item.item_order] = emptyDraft();
-          const saved = driverId ? await loadDraft(draftKey(driverId, machineIdForSheet)) : undefined;
-          if (saved) {
-            setEngineHours(saved.engineHours);
-            setNotes(saved.notes);
-            for (const item of cached) {
-              if (saved.drafts[item.item_order]) {
-                next[item.item_order] = {
-                ...emptyDraft(),
-                ...saved.drafts[item.item_order],
-                result: (saved.drafts[item.item_order].result || "") as DraftItem["result"],
-                red_severity: (saved.drafts[item.item_order].red_severity || "") as DraftItem["red_severity"],
-                photo_busy: false,
-              };
-              }
-            }
-          }
-          setDrafts(next);
-          setOfflineBanner("Working offline from the last saved check sheet.");
+        const cached = await readCachedJson<CheckItemMaster[]>(`items:${ownerKey}:${machineIdForSheet}`);
+        if (!cached) {
+          setError(err.message);
           return;
         }
-        setError(err.message);
+        setItems(cached);
+        const next: Record<number, DraftItem> = {};
+        for (const item of cached) next[item.item_order] = emptyDraft();
+        setDrafts(next);
+        setSpotKey(pickSpot(cached, new Set()));
+        setOfflineBanner("Working offline from the last saved check sheet.");
       });
-  }, [selectedMachine, driverId]);
+  }, [selectedMachine, ownerKey]);
 
   useEffect(() => {
-    const onSynced = (event: Event) => {
-      const detail = (event as CustomEvent<{ checkId: string; idempotencyKey: string }>).detail;
-      if (!pendingKey || detail.idempotencyKey !== pendingKey) return;
-      api<{ check: PrestartCheckDetail }>(`/api/checks/${encodeURIComponent(detail.checkId)}`)
-        .then((data) => {
-          setSubmitted(data.check);
-          setPendingLock(false);
-          setOfflineBanner("");
-        })
-        .catch(() => undefined);
-    };
-    window.addEventListener("yardcheck-synced", onSynced);
-    return () => window.removeEventListener("yardcheck-synced", onSynced);
-  }, [pendingKey]);
-
-  useEffect(() => {
-    if (!driverId || !machineId || items.length === 0 || submitted) return;
+    if (!machineId || items.length === 0 || submitted) return;
     const handle = window.setTimeout(() => {
       saveDraft({
-        key: draftKey(driverId, machineId),
-        driverId,
+        key: draftKey(ownerKey, machineId),
+        driverId: ownerKey,
         machineId,
         engineHours,
         notes,
         drafts,
+        spotKey,
+        machinePhoto,
+        machinePhotoId,
+        machinePhotoMissing,
         updatedAt: new Date().toISOString(),
       }).catch(() => undefined);
-    }, 250);
+    }, 200);
     return () => window.clearTimeout(handle);
-  }, [driverId, machineId, engineHours, notes, drafts, items.length, submitted]);
+  }, [ownerKey, machineId, engineHours, notes, drafts, items.length, submitted, spotKey, machinePhoto, machinePhotoId, machinePhotoMissing]);
 
   const answered = items.filter((item) => drafts[item.item_order]?.result).length;
+  const sections = useMemo(() => {
+    return CHECK_SECTIONS.map((section) => ({
+      ...section,
+      items: items.filter(
+        (item) => sectionForItem(selectedMachine?.category || "", item.item_order, item.section) === section.id,
+      ),
+    })).filter((section) => section.items.length > 0);
+  }, [items, selectedMachine]);
 
   function updateDraft(order: number, patch: Partial<DraftItem>) {
     setDrafts((current) => ({
@@ -264,28 +239,48 @@ export function CheckSheet({
     }));
   }
 
-  async function onPhoto(order: number, file: File | undefined) {
-    if (!file) return;
-    updateDraft(order, { photo_busy: true });
+  async function storePhoto(file: File): Promise<{ url: string; id: string }> {
+    const id = crypto.randomUUID();
+    await savePhotoBlob({ id, blob: file, mime: file.type || "image/jpeg" });
+    if (!navigator.onLine) return { url: URL.createObjectURL(file), id };
     try {
-      const compressed = await compressImage(file);
-      const photoId = crypto.randomUUID();
-      await savePhotoBlob({ id: photoId, blob: compressed, mime: "image/jpeg" });
-      const preview = URL.createObjectURL(compressed);
-      if (!navigator.onLine) {
-        updateDraft(order, { photo_url: preview, photo_id: photoId, photo_busy: false });
-        return;
-      }
-      try {
-        const url = await uploadPhoto(new File([compressed], "defect.jpg", { type: "image/jpeg" }));
-        updateDraft(order, { photo_url: url, photo_id: photoId, photo_busy: false });
-      } catch {
-        updateDraft(order, { photo_url: preview, photo_id: photoId, photo_busy: false });
-      }
-    } catch (err) {
-      updateDraft(order, { photo_busy: false });
-      setError(err instanceof Error ? err.message : "Photo upload failed");
+      return { url: await uploadPhoto(file), id };
+    } catch {
+      return { url: URL.createObjectURL(file), id };
     }
+  }
+
+  function markAllOk(section: CheckSectionId) {
+    const sectionItems = sections.find((entry) => entry.id === section)?.items ?? [];
+    const defectOrders = new Set(openDefects.map((defect) => defect.item_order));
+    const changed: number[] = [];
+    setDrafts((current) => {
+      const next = { ...current };
+      for (const item of sectionItems) {
+        const draft = next[item.item_order] ?? emptyDraft();
+        if (draft.result) continue;
+        if (defectOrders.has(item.item_order)) continue;
+        if (itemKey(item) === spotKey) continue;
+        next[item.item_order] = { ...draft, result: "Green", answer_source: "section_all_ok" };
+        changed.push(item.item_order);
+      }
+      return next;
+    });
+    setUndoSection({ section, orders: changed });
+    setCollapsed((current) => ({ ...current, [section]: true }));
+  }
+
+  function undoAllOk() {
+    if (!undoSection) return;
+    setDrafts((current) => {
+      const next = { ...current };
+      for (const order of undoSection.orders) {
+        if (next[order]?.answer_source === "section_all_ok") next[order] = emptyDraft();
+      }
+      return next;
+    });
+    setCollapsed((current) => ({ ...current, [undoSection.section]: false }));
+    setUndoSection(null);
   }
 
   async function submit() {
@@ -294,75 +289,80 @@ export function CheckSheet({
       setError("Choose a machine first");
       return;
     }
-    const operator = selectedDriver?.name ?? "";
-    if (!operator) {
-      setError("Choose the driver profile before submitting");
+    if (!engineHours.trim()) {
+      setError("Enter the hours or mileage reading");
       return;
     }
-    const payloadItems: CheckSubmitItem[] = [];
-    for (const item of items) {
-      const draft = drafts[item.item_order];
-      if (!draft?.result) {
-        setError(`Answer item ${item.item_order}: ${item.check_item}`);
-        return;
-      }
-      payloadItems.push({
+    if (!machinePhoto && !machinePhotoMissing) {
+      setError("Take a photo of the machine, or say why you cannot");
+      return;
+    }
+    const missing = items.find((item) => !drafts[item.item_order]?.result);
+    if (missing) {
+      setError(`Check ${missing.check_item} before submitting`);
+      document.getElementById(`item-${missing.item_order}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    const payloadItems: CheckSubmitItem[] = items.map((item) => {
+      const draft = drafts[item.item_order]!;
+      return {
         master_item_id: item.id,
         item_order: item.item_order,
         check_item: item.check_item,
-        result: draft.result,
+        result: draft.result as CheckResult,
         orange_note: draft.orange_note,
         red_severity: draft.red_severity || undefined,
         red_description: draft.red_description,
         photo_url: draft.photo_url?.startsWith("blob:") ? undefined : draft.photo_url || undefined,
-      });
-    }
-    const idempotencyKey = crypto.randomUUID();
+        item_key: item.item_key || itemKey(item),
+        answer_source: draft.answer_source || "individual",
+        reason_code: draft.reason_code,
+        cannot_photo: draft.cannot_photo,
+      };
+    });
     const payload = {
       machine_id: selectedMachine.id,
       driver_id: selectedDriver?.id ?? null,
-      operator_name: operator,
+      operator_name: selectedDriver?.name || "Office",
       engine_hours: Number(engineHours),
       notes,
       items: payloadItems,
       idempotency_key: idempotencyKey,
+      schema_version: 2,
+      machine_photo_url: machinePhoto.startsWith("blob:") ? undefined : machinePhoto || undefined,
+      machine_photo_missing_reason: machinePhotoMissing || undefined,
+      spot_item_key: spotKey || undefined,
+      started_at: startedAt,
+      submitted_at: new Date().toISOString(),
+      duration_seconds: Math.max(0, Math.round((Date.now() - new Date(startedAt).getTime()) / 1000)),
+      defect_reviews: Object.entries(defectAnswers).map(([defect_id, outcome]) => ({ defect_id, outcome })),
     };
     const queueOffline = async () => {
       await putOutboxItem({
         id: idempotencyKey,
-        driverId: selectedDriver?.id || driverId,
+        driverId: ownerKey,
         createdAt: new Date().toISOString(),
         payload: {
           ...payload,
-          items: items.map((item) => {
-            const draft = drafts[item.item_order]!;
-            return {
-              master_item_id: item.id,
-              item_order: item.item_order,
-              check_item: item.check_item,
-              result: draft.result,
-              orange_note: draft.orange_note,
-              red_severity: draft.red_severity || undefined,
-              red_description: draft.red_description,
-              photo_url: draft.photo_url?.startsWith("blob:") ? undefined : draft.photo_url || undefined,
-              photo_id: draft.photo_id,
-            };
-          }),
+          items: items.map((item) => ({
+            ...payloadItems.find((entry) => entry.item_order === item.item_order)!,
+            photo_id: drafts[item.item_order]?.photo_id,
+          })),
+          machine_photo_id: machinePhotoId || undefined,
         },
         machine: selectedMachine,
         driver: selectedDriver,
         status: "pending",
       });
-      if (selectedDriver?.id) await clearDraft(draftKey(selectedDriver.id, selectedMachine.id));
+      await clearDraft(draftKey(ownerKey, selectedMachine.id));
       setPendingLock(true);
-      setPendingKey(idempotencyKey);
-      setOfflineBanner("Saved on phone - will send when you have signal");
+      setOfflineBanner("Saved on phone — not yet sent to office");
       setSubmitted({
         id: `LOCAL-${idempotencyKey.slice(0, 8)}`,
         date_time: new Date().toISOString(),
         machine_id: selectedMachine.id,
         driver_id: selectedDriver?.id ?? null,
-        operator_name: operator,
+        operator_name: payload.operator_name,
         engine_hours: Number(engineHours),
         overall_status: payloadItems.some((item) => item.result === "Red")
           ? "Red"
@@ -377,18 +377,7 @@ export function CheckSheet({
         machine_vehicle_class: selectedMachine.vehicle_class,
         machine_make_model: selectedMachine.make_model,
         machine_registration: selectedMachine.registration,
-        items: payloadItems.map((item, index) => ({
-          id: index + 1,
-          check_id: `LOCAL-${idempotencyKey.slice(0, 8)}`,
-          master_item_id: item.master_item_id,
-          item_order: item.item_order,
-          check_item: item.check_item,
-          result: item.result,
-          orange_note: item.orange_note ?? null,
-          red_severity: item.red_severity ?? null,
-          red_description: item.red_description ?? null,
-          photo_url: drafts[item.item_order]?.photo_url || null,
-        })),
+        items: [],
       });
     };
     setBusy(true);
@@ -401,12 +390,13 @@ export function CheckSheet({
         method: "POST",
         body: JSON.stringify(payload),
       });
-      if (selectedDriver?.id) await clearDraft(draftKey(selectedDriver.id, selectedMachine.id));
+      await clearDraft(draftKey(ownerKey, selectedMachine.id));
       setSubmitted(data.check);
     } catch (err) {
-      try {
+      const status = (err as { status?: number }).status;
+      if (!status || status >= 500) {
         await queueOffline();
-      } catch {
+      } else {
         setError(err instanceof Error ? err.message : "Could not submit check");
       }
     } finally {
@@ -415,329 +405,279 @@ export function CheckSheet({
   }
 
   if (submitted) {
+    const stop = submitted.overall_status === "Red" || selectedMachine?.status === "Stopped";
     return (
       <div className="space-y-3">
+        <p className={`rounded-xl p-4 text-2xl font-extrabold ${stop ? "bg-[var(--red-bg)] text-[var(--red)]" : submitted.overall_status === "Orange" ? "bg-[var(--orange-bg)] text-[var(--orange)]" : "bg-[var(--green-bg)] text-[var(--green)]"}`}>
+          {stop ? "DO NOT USE" : submitted.overall_status === "Orange" ? "Watch" : "OK to use"}
+        </p>
         {pendingLock && (
           <p className="rounded-xl bg-[var(--orange-bg)] p-3 font-bold text-[var(--orange)]">
-            Saved on phone - will send when you have signal
+            Saved on phone — not yet sent to office
           </p>
         )}
-        <LockedCheckSheet
-          check={submitted}
-          driver={selectedDriver}
-          machine={selectedMachine}
-          operatorMode={operatorMode}
-        />
+        <LockedCheckSheet check={submitted} driver={selectedDriver} machine={selectedMachine} operatorMode={operatorMode || lockedDriver} />
       </div>
     );
   }
 
+  const spotItem = items.find((item) => itemKey(item) === spotKey);
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-28">
       <div>
         <p className="text-sm font-bold uppercase tracking-wide text-[var(--ink-soft)]">
           {operatorMode ? "Operator Mode" : "Daily pre-start"}
         </p>
-        <h1 className="display text-4xl">Check sheet</h1>
+        <h1 className="display text-4xl">{selectedMachine ? selectedMachine.id : "Check sheet"}</h1>
+        <p className="font-bold">{answered}/{items.length} checked</p>
       </div>
+      {offlineBanner && <p className="rounded-xl bg-[var(--orange-bg)] p-3 font-bold text-[var(--orange)]">{offlineBanner}</p>}
+      {error && <p className="rounded-xl bg-[var(--red-bg)] p-3 font-bold text-[var(--red)]">{error}</p>}
 
-      {offlineBanner && (
-        <p className="rounded-xl bg-[var(--orange-bg)] p-3 font-bold text-[var(--orange)]">
-          {offlineBanner}
-        </p>
-      )}
-
-      <section className="yard-card p-4 space-y-3">
-        {lockedDriver || operatorMode ? (
-          <div className="rounded-xl bg-[#f7f1e4] p-3">
-            <div className="text-sm font-bold">Driver profile</div>
-            <div className="font-extrabold">{selectedDriver?.name ?? "Signed-in driver"}</div>
-            <div className="text-sm text-[var(--ink-soft)]">{selectedDriver?.primary_site}</div>
-          </div>
-        ) : (
-        <label className="block">
-          <span className="text-sm font-bold">Driver profile</span>
-          <select
-            className="yard-input mt-1"
-            value={driverId}
-            onChange={(event) => {
-              const next = event.target.value;
-              setDriverId(next);
-              setAllFleet(!operatorMode && !next);
-              const driver = drivers.find((item) => item.id === next);
-              if (
-                driver &&
-                machineId &&
-                !driver.assigned_machine_ids.includes(machineId) &&
-                !initialMachineId
-              ) {
-                setMachineId("");
-              }
-            }}
-          >
-            {!operatorMode && <option value="">Owner / workshop — all fleet</option>}
-            {drivers
-              .filter((driver) => driver.active)
-              .map((driver) => (
-                <option key={driver.id} value={driver.id}>
-                  {driver.name} · {driver.primary_site}
-                </option>
+      {!operatorMode && !lockedDriver && (
+        <section className="yard-card p-4 space-y-3">
+          <label className="block text-sm font-bold">
+            Driver profile
+            <select className="yard-input mt-1" value={driverId} onChange={(event) => setDriverId(event.target.value)}>
+              <option value="">Owner / workshop — all fleet</option>
+              {drivers.filter((driver) => driver.active).map((driver) => (
+                <option key={driver.id} value={driver.id}>{driver.name}</option>
               ))}
-          </select>
-        </label>
-        )}
-        {!operatorMode && !lockedDriver && (
-          <label className="flex items-center gap-3 min-h-12">
-            <input
-              type="checkbox"
-              checked={allFleet}
-              onChange={(event) => setAllFleet(event.target.checked)}
-              className="h-5 w-5"
-            />
-            <span className="font-semibold">All Fleet (owner / workshop)</span>
+            </select>
           </label>
-        )}
-        <label className="block">
-          <span className="text-sm font-bold">Machine</span>
-          <select
-            className="yard-input mt-1"
-            value={machineId}
-            disabled={Boolean(initialMachineId) || lockedDriver}
-            onChange={(event) => setMachineId(event.target.value)}
-          >
+          <label className="flex items-center gap-3 min-h-12">
+            <input type="checkbox" checked={allFleet} onChange={(event) => setAllFleet(event.target.checked)} />
+            All Fleet
+          </label>
+          <select className="yard-input" value={machineId} onChange={(event) => setMachineId(event.target.value)}>
             <option value="">Select machine</option>
-            {visibleMachines.map((machine) => (
-              <option key={machine.id} value={machine.id}>
-                {machine.id} · {machine.name} · {machine.vehicle_class}
-                {machine.category !== machine.vehicle_class ? ` · ${machine.category}` : ""}
-              </option>
+            {machines.map((machine) => (
+              <option key={machine.id} value={machine.id}>{machine.id} · {machine.name}</option>
             ))}
           </select>
-        </label>
-        {selectedMachine && (
-          <div className="rounded-xl bg-[#f7f1e4] p-3 text-sm">
-            <div className="flex flex-wrap items-center gap-2 font-bold">
-              <ClassBadge value={selectedMachine.vehicle_class} />
-              <span>
-                {selectedMachine.make_model}
-                {selectedMachine.category !== selectedMachine.vehicle_class
-                  ? ` · ${selectedMachine.category}`
-                  : ""}
-                {selectedMachine.registration ? ` · ${selectedMachine.registration}` : ""}
-              </span>
-            </div>
-            <div className="text-[var(--ink-soft)]">
-              Last recorded{" "}
-              {meterReading(
-                selectedMachine.vehicle_class,
-                selectedMachine.current_hours,
-                selectedMachine.current_mileage,
-              )}{" "}
-              · {selectedMachine.status}
-            </div>
-            {selectedMachine.status === "Stopped" && (
-              <p className="mt-2 font-bold text-[var(--red)]">
-                This machine is STOPPED. Do not put it back to work until the red defect is cleared.
-              </p>
-            )}
-          </div>
-        )}
-        <label className="block">
-          <span className="text-sm font-bold">
-            {selectedMachine
-              ? meterLabel(selectedMachine.vehicle_class)
-              : "Engine hours now"}
-          </span>
-          <input
-            className="yard-input mt-1"
-            inputMode="decimal"
-            value={engineHours}
-            onChange={(event) => setEngineHours(event.target.value)}
-          />
-        </label>
-      </section>
+        </section>
+      )}
 
       {selectedMachine && (
         <>
-          <div className="flex items-center justify-between text-sm font-bold">
-            <span>
-              {selectedMachine.vehicle_class === "Lorry"
-                ? "UK DVSA lorry walkaround"
-                : selectedMachine.vehicle_class === "Van"
-                  ? "UK van daily pre-use"
-                  : `${selectedMachine.category} sheet`}{" "}
-              · {items.length} items
-            </span>
-            <span>
-              {answered}/{items.length} answered
-            </span>
-          </div>
-          <div className="space-y-3">
-            {items.map((item) => {
-              const draft = drafts[item.item_order] ?? emptyDraft();
-              return (
-                <article key={`${item.custom ? "custom" : "master"}-${item.id}`} className="yard-card p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
+          {selectedMachine.status === "Stopped" && (
+            <p className="rounded-xl bg-[var(--red-bg)] p-3 font-extrabold text-[var(--red)]">DO NOT USE</p>
+          )}
+          <section className="yard-card p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <ClassBadge value={selectedMachine.vehicle_class} />
+              <span className="font-bold">{selectedMachine.name}</span>
+            </div>
+            <CameraButton
+              label={`Take photo of ${selectedMachine.id}`}
+              previewUrl={machinePhoto}
+              onPhoto={async (file) => {
+                const stored = await storePhoto(file);
+                setMachinePhoto(stored.url);
+                setMachinePhotoId(stored.id);
+                setMachinePhotoMissing("");
+              }}
+              onClear={() => {
+                setMachinePhoto("");
+                setMachinePhotoId("");
+              }}
+              onOpen={setLightbox}
+            />
+            <button type="button" className="yard-btn yard-btn-ghost w-full" onClick={() => setMachinePhotoMissing("Camera broken or unsafe")}>
+              Can&apos;t take photo
+            </button>
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold">{meterLabel(selectedMachine.vehicle_class)}</div>
+                <div className="text-xl font-bold">
+                  {meterReading(selectedMachine.vehicle_class, Number(engineHours), Number(engineHours))}
+                </div>
+              </div>
+              <button type="button" className="yard-btn yard-btn-ghost" onClick={() => setEditingReading(true)}>
+                Change
+              </button>
+            </div>
+            {editingReading && (
+              <input className="yard-input" inputMode="decimal" value={engineHours} onChange={(event) => setEngineHours(event.target.value)} />
+            )}
+          </section>
+
+          {spotItem && (
+            <section className="yard-card p-4 space-y-3">
+              <p className="text-sm font-bold uppercase">Spot check</p>
+              <h2 className="text-xl font-bold">{spotItem.check_item}</h2>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  className="yard-btn yard-btn-primary yard-btn-xl"
+                  onClick={() => updateDraft(spotItem.item_order, { result: "Green", answer_source: "individual" })}
+                >
+                  It is OK
+                </button>
+                <button
+                  type="button"
+                  className="yard-btn yard-btn-danger yard-btn-xl"
+                  onClick={() => setProblemOrder(spotItem.item_order)}
+                >
+                  Problem?
+                </button>
+              </div>
+              <p>{displayRating(drafts[spotItem.item_order]?.result || "")}</p>
+            </section>
+          )}
+
+          {sections.map((section) => (
+            <section key={section.id} className="space-y-3">
+              <button
+                type="button"
+                className="yard-btn yard-btn-ghost w-full"
+                onClick={() => setCollapsed((current) => ({ ...current, [section.id]: !current[section.id] }))}
+              >
+                {section.label}
+              </button>
+              {!collapsed[section.id] &&
+                section.items.map((item) => {
+                  const draft = drafts[item.item_order] ?? emptyDraft();
+                  const defects = openDefects.filter((defect) => defect.item_order === item.item_order);
+                  return (
+                    <article key={item.item_key || item.id} id={`item-${item.item_order}`} className="yard-card p-4 space-y-3">
                       <div className="text-xs font-extrabold text-[var(--amber)]">
-                        {item.custom
-                          ? item.category_group || "Office Custom Checks"
-                          : item.item_order}
+                        {item.custom ? "Added by office" : item.item_order}
                         {item.critical_stop_work ? " · critical" : ""}
                       </div>
-                      <h2 className="text-lg font-bold leading-snug">{item.check_item}</h2>
-                    </div>
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {(
-                      [
-                        ["Green", "Green", "Good", "traffic-green"],
-                        ["Orange", "Orange", "Monitor", "traffic-orange"],
-                        ["Red", "Red", "Defect", "traffic-red"],
-                        ["NA", "N/A", "Not applicable", "traffic-na"],
-                      ] as const
-                    )
-                      .filter(([value]) => !(item.critical_stop_work && value === "NA"))
-                      .map(([value, label, hint, klass]) => (
-                      <button
-                        key={value}
-                        type="button"
-                        className={`traffic ${klass} ${draft.result === value ? "active" : ""}`}
-                        onClick={() =>
-                          updateDraft(item.item_order, {
-                            result: value,
-                            ...(value === "Green" || value === "NA"
-                              ? {
-                                  orange_note: "",
-                                  red_severity: "",
-                                  red_description: "",
-                                  photo_url: "",
-                                }
-                              : {}),
-                          })
-                        }
-                      >
-                        <span className="flex flex-col leading-tight">
-                          <span>{label}</span>
-                          <span className="text-[11px] font-bold opacity-80">{hint}</span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  {draft.result === "Orange" && (
-                    <div className="mt-3 rounded-xl border border-orange-300 bg-[var(--orange-bg)] p-3 space-y-2">
-                      <label className="block text-sm font-bold text-[var(--orange)]">
-                        Fitter watchlist note
-                        <textarea
-                          className="yard-input mt-1 min-h-20"
-                          value={draft.orange_note}
-                          onChange={(event) =>
-                            updateDraft(item.item_order, { orange_note: event.target.value })
-                          }
-                          placeholder="What should the fitter watch at next service?"
-                        />
-                      </label>
-                      <CameraButton
-                        label="Take photo"
-                        previewUrl={draft.photo_url}
-                        busy={draft.photo_busy}
-                        onPhoto={(file) => onPhoto(item.item_order, file)}
-                        onClear={() => updateDraft(item.item_order, { photo_url: "", photo_id: undefined })}
-                        onOpen={setLightbox}
-                      />
-                    </div>
-                  )}
-
-                  {draft.result === "Red" && (
-                    <div className="mt-3 rounded-xl border border-red-300 bg-[var(--red-bg)] p-3 space-y-2">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          className={`yard-btn ${
-                            draft.red_severity === "Safe to use"
-                              ? "yard-btn-dark"
-                              : "yard-btn-ghost"
-                          }`}
-                          onClick={() =>
-                            updateDraft(item.item_order, { red_severity: "Safe to use" })
-                          }
-                        >
-                          Safe to use
+                      <h2 className="text-lg font-bold">{item.check_item}</h2>
+                      <p className="font-bold">{displayRating(draft.result)}</p>
+                      {defects.map((defect) => (
+                        <div key={defect.id} className="rounded-xl bg-[#f7f1e4] p-3 space-y-2">
+                          <p className="font-bold">Open fault: {defect.description}</p>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              className="yard-btn yard-btn-danger"
+                              onClick={() => {
+                                setDefectAnswers((current) => ({ ...current, [defect.id]: "still_there" }));
+                                updateDraft(item.item_order, {
+                                  result: defect.rating === "Red" ? "Red" : "Orange",
+                                  red_severity: defect.severity,
+                                  red_description: defect.description,
+                                  orange_note: defect.description,
+                                  answer_source: "existing_defect",
+                                });
+                              }}
+                            >
+                              Still there
+                            </button>
+                            <button
+                              type="button"
+                              className="yard-btn yard-btn-primary"
+                              onClick={() => {
+                                setDefectAnswers((current) => ({ ...current, [defect.id]: "now_ok" }));
+                                updateDraft(item.item_order, { result: "Green", answer_source: "existing_defect" });
+                              }}
+                            >
+                              Now OK
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      <div className="grid grid-cols-2 gap-2">
+                        <button type="button" className="yard-btn yard-btn-danger" onClick={() => setProblemOrder(item.item_order)}>
+                          Problem?
                         </button>
-                        <button
-                          type="button"
-                          className={`yard-btn ${
-                            draft.red_severity === "Stop work immediately"
-                              ? "yard-btn-danger"
-                              : "yard-btn-ghost"
-                          }`}
-                          onClick={() =>
-                            updateDraft(item.item_order, {
-                              red_severity: "Stop work immediately",
-                            })
-                          }
-                        >
-                          Stop work immediately
+                        <button type="button" className="yard-btn yard-btn-ghost" onClick={() => updateDraft(item.item_order, { show_change: !draft.show_change })}>
+                          Change
                         </button>
                       </div>
-                      <label className="block text-sm font-bold text-[var(--red)]">
-                        Defect description
-                        <textarea
-                          className="yard-input mt-1 min-h-20"
-                          value={draft.red_description}
-                          onChange={(event) =>
-                            updateDraft(item.item_order, {
-                              red_description: event.target.value,
-                            })
-                          }
-                          placeholder="What is wrong, and where on the machine?"
-                        />
-                      </label>
-                      <CameraButton
-                        label="Take photo"
-                        previewUrl={draft.photo_url}
-                        busy={draft.photo_busy}
-                        onPhoto={(file) => onPhoto(item.item_order, file)}
-                        onClear={() => updateDraft(item.item_order, { photo_url: "", photo_id: undefined })}
-                        onOpen={setLightbox}
-                      />
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
+                      {draft.show_change && (
+                        <div className="grid grid-cols-2 gap-2">
+                          {(["Green", "Orange", "Red", "NA"] as const)
+                            .filter((value) => !(item.critical_stop_work && value === "NA"))
+                            .map((value) => (
+                              <button
+                                key={value}
+                                type="button"
+                                className="yard-btn yard-btn-ghost"
+                                onClick={() => updateDraft(item.item_order, { result: value, answer_source: "individual" })}
+                              >
+                                {displayRating(value)}
+                              </button>
+                            ))}
+                        </div>
+                      )}
+                      {problemOrder === item.item_order && (
+                        <div className="space-y-2 rounded-xl border border-[var(--line)] p-3">
+                          <CameraButton
+                            label="Take photo"
+                            previewUrl={draft.photo_url}
+                            busy={draft.photo_busy}
+                            onPhoto={async (file) => {
+                              const stored = await storePhoto(file);
+                              updateDraft(item.item_order, { photo_url: stored.url, photo_id: stored.id });
+                            }}
+                            onOpen={setLightbox}
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            {DEFECT_REASONS.map((reason) => (
+                              <button
+                                key={reason}
+                                type="button"
+                                className={`yard-btn ${draft.reason_code === reason ? "yard-btn-dark" : "yard-btn-ghost"}`}
+                                onClick={() => updateDraft(item.item_order, { reason_code: reason })}
+                              >
+                                {reason}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button type="button" className="yard-btn yard-btn-primary" onClick={() => updateDraft(item.item_order, { result: "Orange", answer_source: "individual", orange_note: defectDescription({ reason: draft.reason_code, photo: Boolean(draft.photo_url) }) })}>
+                              Watch
+                            </button>
+                            <button type="button" className="yard-btn yard-btn-danger" onClick={() => updateDraft(item.item_order, { result: "Red", answer_source: "individual", red_description: defectDescription({ reason: draft.reason_code, photo: Boolean(draft.photo_url) }) })}>
+                              Fault
+                            </button>
+                          </div>
+                          {draft.result === "Red" && (
+                            <div className="grid grid-cols-2 gap-2">
+                              <button type="button" className="yard-btn yard-btn-ghost" onClick={() => updateDraft(item.item_order, { red_severity: "Safe to use" })}>Safe to use</button>
+                              <button type="button" className="yard-btn yard-btn-danger" onClick={() => updateDraft(item.item_order, { red_severity: "Stop work immediately" })}>Stop work</button>
+                            </div>
+                          )}
+                          <button type="button" className="yard-btn yard-btn-ghost w-full" onClick={() => updateDraft(item.item_order, { cannot_photo: true })}>
+                            Can&apos;t take photo
+                          </button>
+                          <button type="button" className="yard-btn yard-btn-dark w-full" onClick={() => setProblemOrder(null)}>
+                            Done
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              <button type="button" className="yard-btn yard-btn-primary yard-btn-xl w-full" onClick={() => markAllOk(section.id)}>
+                All OK — {sectionLabel(section.id)}
+              </button>
+              {undoSection?.section === section.id && (
+                <button type="button" className="yard-btn yard-btn-ghost w-full" onClick={undoAllOk}>
+                  Undo All OK
+                </button>
+              )}
+            </section>
+          ))}
 
-          <section className="yard-card p-4 space-y-3">
-            <label className="block">
-              <span className="text-sm font-bold">Shift notes (optional)</span>
-              <textarea
-                className="yard-input mt-1 min-h-20"
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-              />
-            </label>
-            {error && (
-              <p className="rounded-xl bg-[var(--red-bg)] p-3 font-bold text-[var(--red)]">
-                {error}
-              </p>
-            )}
-            <button
-              type="button"
-              className="yard-btn yard-btn-primary w-full text-lg"
-              disabled={busy}
-              onClick={submit}
-            >
-              {busy ? "Saving check…" : "Submit check sheet"}
-            </button>
-          </section>
+          <details className="yard-card p-4">
+            <summary className="font-bold">Add a shift note</summary>
+            <textarea className="yard-input mt-2 min-h-20" value={notes} onChange={(event) => setNotes(event.target.value)} />
+          </details>
         </>
       )}
 
-      {!selectedMachine && error && (
-        <p className="rounded-xl bg-[var(--red-bg)] p-3 font-bold text-[var(--red)]">{error}</p>
-      )}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--line)] bg-[var(--paper-2)] p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+        <p className="mb-2 text-center font-bold">I walked round and checked every item</p>
+        <button type="button" className="yard-btn yard-btn-primary yard-btn-xl w-full" disabled={busy} onClick={submit}>
+          {busy ? "Saving check…" : "Submit check"}
+        </button>
+      </div>
       <PhotoLightbox src={lightbox} onClose={() => setLightbox(null)} />
     </div>
   );

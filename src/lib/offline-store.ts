@@ -19,6 +19,10 @@ export type OfflineDraft = {
     }
   >;
   updatedAt: string;
+  spotKey?: string;
+  machinePhoto?: string;
+  machinePhotoId?: string;
+  machinePhotoMissing?: string;
 };
 
 export type OfflinePhoto = {
@@ -38,6 +42,15 @@ export type OutboxItem = {
     engine_hours: number;
     notes?: string;
     idempotency_key: string;
+    schema_version?: number;
+    machine_photo_url?: string;
+    machine_photo_id?: string;
+    machine_photo_missing_reason?: string;
+    spot_item_key?: string;
+    started_at?: string;
+    submitted_at?: string;
+    duration_seconds?: number;
+    defect_reviews?: Array<{ defect_id: string; outcome: string }>;
     items: Array<{
       master_item_id: number;
       item_order: number;

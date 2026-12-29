@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { ClassBadge } from "@/components/ClassBadge";
-import { DriverTicketsWallet } from "@/components/DriverTicketsWallet";
 import { QrScanner } from "@/components/QrScanner";
 import { api } from "@/lib/api";
 import { formatDateTime, meterReading } from "@/lib/format";
@@ -233,8 +232,6 @@ export default function OperatorPage() {
           ))}
         </section>
       )}
-
-      {driver && <DriverTicketsWallet driver={driver} />}
 
       {scanOpen && driver && (
         <QrScanner
