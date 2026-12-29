@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { PLANS } from "@/lib/types";
 
 export default function PricingPage() {
-  const [planId, setPlanId] = useState<(typeof PLANS)[number]["id"]>("yard-10");
+  const [planId] = useState<(typeof PLANS)[number]["id"]>("company-flat");
   const [email, setEmail] = useState("");
   const [company, setCompany] = useState("KPH Plant Hire");
   const [message, setMessage] = useState("");
@@ -49,21 +49,14 @@ export default function PricingPage() {
           the yard can subscribe and keep checking machines today.
         </p>
       </div>
-      <div className="grid gap-3 lg:grid-cols-3">
+      <div className="grid gap-3">
         {PLANS.map((plan) => (
-          <button
-            key={plan.id}
-            type="button"
-            onClick={() => setPlanId(plan.id)}
-            className={`yard-card p-5 text-left ${
-              planId === plan.id ? "ring-4 ring-[var(--amber)]" : ""
-            }`}
-          >
+          <article key={plan.id} className="yard-card p-5 ring-4 ring-[var(--amber)]">
             <div className="display text-3xl">{plan.name}</div>
             <div className="display text-5xl mt-2">£{plan.price_gbp}</div>
-            <div className="font-bold">per month · up to {plan.machine_limit} machines</div>
+            <div className="font-bold">per month per company · flat</div>
             <p className="mt-2 text-sm text-[var(--ink-soft)]">{plan.blurb}</p>
-          </button>
+          </article>
         ))}
       </div>
       <form onSubmit={onSubmit} className="yard-card p-5 space-y-3 max-w-xl">
@@ -90,7 +83,7 @@ export default function PricingPage() {
         {error && <p className="font-bold text-[var(--red)]">{error}</p>}
         {message && <p className="font-bold text-[var(--green)]">{message}</p>}
         <button type="submit" className="yard-btn yard-btn-primary w-full">
-          Start {PLANS.find((plan) => plan.id === planId)?.name} plan
+          Start 30-day free trial
         </button>
       </form>
     </div>

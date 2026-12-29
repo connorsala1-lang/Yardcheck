@@ -1,10 +1,20 @@
 "use client";
 
-import { FormEvent, useState } from "react";
-import { useRouter } from "next/navigation";
+import { FormEvent, Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { postLoginPath } from "@/lib/return-to";
 
 export default function LoginPage() {
+  return (
+    <Suspense fallback={<p className="text-sm font-bold">Loading sign in…</p>}>
+      <LoginForm />
+    </Suspense>
+  );
+}
+
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [tab, setTab] = useState<"driver" | "office">("driver");
   const [email, setEmail] = useState("");
   const [pin, setPin] = useState("");
@@ -28,7 +38,8 @@ export default function LoginPage() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Could not sign in");
-      router.replace(data.user?.role === "driver" ? "/operator" : "/");
+      const returnTo = searchParams.get("returnTo") || searchParams.get("next");
+      router.replace(postLoginPath(data.user?.role === "driver" ? "driver" : "office", returnTo));
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign in");

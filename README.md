@@ -42,7 +42,7 @@ npm start
 - `/defects` open red defects and orange watchlist
 - `/compliance` LOLER, PUWER, MOT, PMI and service alerts
 - `/costing` job hours and repair costs
-- `/pricing` £29 / £49 / £79 plans with demo Stripe subscribe
+- `/pricing` £79 a month per company, flat, with a 30-day free trial
 
 ## Add to Home Screen
 

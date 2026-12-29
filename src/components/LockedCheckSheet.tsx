@@ -298,7 +298,7 @@ export function LockedCheckSheet({
           {operatorMode ? "Back to my vehicles" : "Start another check sheet"}
         </Link>
         <Link
-          href={operatorMode ? "/check" : "/operator"}
+          href={operatorMode ? "/operator" : "/operator"}
           className="yard-btn yard-btn-ghost"
         >
           {operatorMode ? "Start another check sheet" : "Back to my vehicles"}

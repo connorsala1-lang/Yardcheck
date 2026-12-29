@@ -332,24 +332,11 @@ export interface CheckSubmitPayload {
 
 export const PLANS = [
   {
-    id: "yard-10",
-    name: "Yard",
-    price_gbp: 29,
-    machine_limit: 10,
-    blurb: "Owner-operators and small Fife yards.",
-  },
-  {
-    id: "fleet-30",
-    name: "Fleet",
-    price_gbp: 49,
-    machine_limit: 30,
-    blurb: "Growing plant hire firms covering several sites.",
-  },
-  {
-    id: "contractor-75",
-    name: "Contractor",
+    id: "company-flat",
+    name: "Company",
     price_gbp: 79,
-    machine_limit: 75,
-    blurb: "Groundworks contractors running a mixed fleet.",
+    machine_limit: null,
+    trial_days: 30,
+    blurb: "£79 a month per company, flat. Unlimited machines, drivers and checks. 30-day free trial.",
   },
 ] as const;

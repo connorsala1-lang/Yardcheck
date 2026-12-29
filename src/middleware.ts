@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { loginPathFor, postLoginPath } from "@/lib/return-to";
 import { getSessionSecret } from "@/lib/session-secret";
 
 const SESSION_COOKIE = "yc_session";
@@ -83,7 +84,9 @@ export async function middleware(request: NextRequest) {
 
   if (pathname === "/login") {
     if (role) {
-      return NextResponse.redirect(new URL(role === "driver" ? "/operator" : "/", request.url));
+      const returnTo =
+        request.nextUrl.searchParams.get("returnTo") || request.nextUrl.searchParams.get("next");
+      return NextResponse.redirect(new URL(postLoginPath(role, returnTo), request.url));
     }
     return NextResponse.next();
   }
@@ -96,11 +99,19 @@ export async function middleware(request: NextRequest) {
     if (isApi) {
       return NextResponse.json({ error: "Sign in required" }, { status: 401 });
     }
-    const login = new URL("/login", request.url);
-    return NextResponse.redirect(login);
+    const returnTo = `${pathname}${request.nextUrl.search}`;
+    return NextResponse.redirect(new URL(loginPathFor(returnTo), request.url));
   }
 
   if (role === "driver") {
+    if (pathname.startsWith("/check/") && !isApi) {
+      const machineId = pathname.slice("/check/".length).split("/")[0];
+      if (machineId) {
+        return NextResponse.redirect(
+          new URL(`/operator/check/${encodeURIComponent(decodeURIComponent(machineId))}`, request.url),
+        );
+      }
+    }
     if (isOfficePage(pathname) && !isApi) {
       return NextResponse.redirect(new URL("/operator", request.url));
     }

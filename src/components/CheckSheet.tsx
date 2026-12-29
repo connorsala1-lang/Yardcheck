@@ -94,7 +94,9 @@ export function CheckSheet({
             initialMachineId &&
             !session.driver.assigned_machine_ids.includes(initialMachineId)
           ) {
-            setError("Not assigned to your profile");
+            setError(
+              "This machine is not assigned to your profile. Ask the office if you need to check it.",
+            );
             setMachineId("");
           }
         }
@@ -113,6 +115,15 @@ export function CheckSheet({
           setLockedDriver(true);
           setDriverId(cachedDriver.id);
           setAllFleet(false);
+          if (
+            initialMachineId &&
+            !cachedDriver.assigned_machine_ids.includes(initialMachineId)
+          ) {
+            setError(
+              "This machine is not assigned to your profile. Ask the office if you need to check it.",
+            );
+            setMachineId("");
+          }
           setOfflineBanner("Working offline from the last saved vehicle list.");
           return;
         }
