@@ -182,6 +182,7 @@ export interface Driver {
   active: boolean;
   created_at: string;
   assigned_machine_ids: string[];
+  session_version?: number;
 }
 
 export type AuthRole = "driver" | "office";
@@ -326,6 +327,7 @@ export interface CheckSubmitPayload {
   engine_hours: number;
   notes?: string;
   items: CheckSubmitItem[];
+  idempotency_key?: string | null;
 }
 
 export const PLANS = [

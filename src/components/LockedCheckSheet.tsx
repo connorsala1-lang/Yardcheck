@@ -73,6 +73,7 @@ export function LockedCheckSheet({
   const [banner, setBanner] = useState("");
   const [lightbox, setLightbox] = useState<string | null>(null);
 
+  const pendingLocal = check.id.startsWith("LOCAL-");
   const vehicleLabel = useMemo(() => {
     const name = check.machine_name || machine?.name || "";
     const reg = check.machine_registration || machine?.registration;
@@ -194,6 +195,7 @@ export function LockedCheckSheet({
         {check.notes && <p className="mt-3">{check.notes}</p>}
       </div>
 
+      {!pendingLocal && (
       <section className="yard-card p-5 space-y-3">
         <h2 className="display text-3xl">Would you like to send this as PDF?</h2>
         {savedEmail && (
@@ -254,6 +256,7 @@ export function LockedCheckSheet({
           </p>
         )}
       </section>
+      )}
 
       <div className="space-y-3">
         {check.items.map((item) => (

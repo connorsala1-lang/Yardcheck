@@ -12,7 +12,8 @@ import {
   SEED_ROAD_VEHICLES,
   SEED_TICKETS,
 } from "./seed-data";
-import { hashSecret } from "./auth";
+import { hashSecret, verifySecret } from "./auth";
+import { getAuthCredentials } from "./credentials";
 import {
   isRoadVehicle,
   vehicleClassForCategory,
@@ -126,6 +127,7 @@ function mapDriver(db: SqliteDb, row: Record<string, unknown>): Driver {
     active: asBool(row.active),
     created_at: String(row.created_at),
     assigned_machine_ids: assigned.map((item) => item.machine_id),
+    session_version: Number(row.session_version ?? 1),
   };
 }
 
@@ -258,6 +260,7 @@ function migrate(db: SqliteDb) {
       client_email TEXT,
       login_email TEXT,
       pin_hash TEXT,
+      session_version INTEGER NOT NULL DEFAULT 1,
       active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
     );
@@ -268,6 +271,7 @@ function migrate(db: SqliteDb) {
       name TEXT NOT NULL,
       role TEXT NOT NULL,
       password_hash TEXT NOT NULL,
+      session_version INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
     );
 
@@ -299,6 +303,7 @@ function migrate(db: SqliteDb) {
       defect_flagged INTEGER NOT NULL DEFAULT 0,
       defect_severity TEXT,
       notes TEXT,
+      idempotency_key TEXT,
       FOREIGN KEY (machine_id) REFERENCES machines(id)
     );
 
@@ -416,9 +421,18 @@ function migrate(db: SqliteDb) {
     CREATE INDEX IF NOT EXISTS idx_jobs_machine ON job_cost_log(machine_id);
     CREATE INDEX IF NOT EXISTS idx_asset_readings_asset ON asset_readings(asset_id, recorded_at);
     CREATE INDEX IF NOT EXISTS idx_feedback_status ON app_feedback(status, created_at);
+
+    CREATE TABLE IF NOT EXISTS upload_files (
+      filename TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      owner_role TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
   ensureMachineColumns(db);
   ensureDriverColumns(db);
+  ensureOfficeColumns(db);
+  ensureCheckColumns(db);
 }
 
 function ensureDriverColumns(db: SqliteDb) {
@@ -436,6 +450,34 @@ function ensureDriverColumns(db: SqliteDb) {
   if (!columns.has("pin_hash")) {
     db.exec("ALTER TABLE drivers ADD COLUMN pin_hash TEXT");
   }
+  if (!columns.has("session_version")) {
+    db.exec("ALTER TABLE drivers ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1");
+  }
+}
+
+function ensureOfficeColumns(db: SqliteDb) {
+  const columns = new Set(
+    (db.prepare("PRAGMA table_info(office_users)").all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  );
+  if (!columns.has("session_version")) {
+    db.exec("ALTER TABLE office_users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 1");
+  }
+}
+
+function ensureCheckColumns(db: SqliteDb) {
+  const columns = new Set(
+    (db.prepare("PRAGMA table_info(prestart_checks)").all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  );
+  if (!columns.has("idempotency_key")) {
+    db.exec("ALTER TABLE prestart_checks ADD COLUMN idempotency_key TEXT");
+  }
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_checks_idempotency ON prestart_checks(idempotency_key) WHERE idempotency_key IS NOT NULL",
+  );
 }
 
 function ensureMachineColumns(db: SqliteDb) {
@@ -564,7 +606,10 @@ function seedIfEmpty(db: SqliteDb) {
         primary_site: driver.primary_site,
         client_email: driver.client_email,
         login_email: driver.login_email,
-        pin_hash: hashSecret(driver.pin),
+        pin_hash: (() => {
+          const pin = getAuthCredentials()?.driverPins[driver.id];
+          return pin ? hashSecret(pin) : null;
+        })(),
         active: driver.active ? 1 : 0,
         created_at: stamp,
       });
@@ -747,27 +792,34 @@ function ensureFleetExtensions(db: SqliteDb) {
 }
 
 function seedAuthAccounts(db: SqliteDb) {
+  const credentials = getAuthCredentials();
   const office = db
-    .prepare("SELECT id FROM office_users WHERE email = ?")
-    .get(SEED_OFFICE_USER.email) as { id: number } | undefined;
+    .prepare("SELECT id, password_hash, session_version FROM office_users WHERE email = ?")
+    .get(SEED_OFFICE_USER.email) as
+    | { id: number; password_hash: string; session_version: number }
+    | undefined;
   if (!office) {
     db.prepare(
-      `INSERT INTO office_users (email, name, role, password_hash, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO office_users (email, name, role, password_hash, session_version, created_at)
+       VALUES (?, ?, ?, ?, 1, ?)`,
     ).run(
       SEED_OFFICE_USER.email,
       SEED_OFFICE_USER.name,
       SEED_OFFICE_USER.role,
-      hashSecret(SEED_OFFICE_USER.password),
+      hashSecret(credentials?.officePassword || randomFallbackSecret()),
       nowIso(),
     );
+  } else if (credentials?.officePassword && !verifySecret(credentials.officePassword, office.password_hash)) {
+    db.prepare(
+      "UPDATE office_users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?",
+    ).run(hashSecret(credentials.officePassword), office.id);
   }
 
   for (const driver of SEED_DRIVERS) {
     const row = db
-      .prepare("SELECT id, login_email, pin_hash FROM drivers WHERE id = ?")
+      .prepare("SELECT id, login_email, pin_hash, session_version FROM drivers WHERE id = ?")
       .get(driver.id) as
-      | { id: string; login_email: string | null; pin_hash: string | null }
+      | { id: string; login_email: string | null; pin_hash: string | null; session_version: number }
       | undefined;
     if (!row) continue;
     if (!row.login_email) {
@@ -776,13 +828,17 @@ function seedAuthAccounts(db: SqliteDb) {
         driver.id,
       );
     }
-    if (!row.pin_hash) {
-      db.prepare("UPDATE drivers SET pin_hash = ? WHERE id = ?").run(
-        hashSecret(driver.pin),
-        driver.id,
-      );
+    const pin = credentials?.driverPins[driver.id];
+    if (pin && (!row.pin_hash || !verifySecret(pin, row.pin_hash))) {
+      db.prepare(
+        "UPDATE drivers SET pin_hash = ?, session_version = session_version + 1 WHERE id = ?",
+      ).run(hashSecret(pin), driver.id);
     }
   }
+}
+
+function randomFallbackSecret(): string {
+  return `unusable-${Date.now()}-${Math.random()}`;
 }
 
 function seedDriverTickets(db: SqliteDb) {
@@ -1278,7 +1334,12 @@ export function updateDriver(
     id,
   );
   if (patch.pin) {
-    db.prepare("UPDATE drivers SET pin_hash = ? WHERE id = ?").run(hashSecret(patch.pin), id);
+    db.prepare(
+      "UPDATE drivers SET pin_hash = ?, session_version = session_version + 1 WHERE id = ?",
+    ).run(hashSecret(patch.pin), id);
+  }
+  if (patch.active === false) {
+    db.prepare("UPDATE drivers SET session_version = session_version + 1 WHERE id = ?").run(id);
   }
   return getDriver(id);
 }
@@ -1304,6 +1365,7 @@ export function getOfficeUserByEmail(email: string): {
   name: string;
   role: string;
   password_hash: string;
+  session_version: number;
 } | null {
   const row = getDb()
     .prepare("SELECT * FROM office_users WHERE lower(email) = lower(?)")
@@ -1315,7 +1377,58 @@ export function getOfficeUserByEmail(email: string): {
     name: String(row.name),
     role: String(row.role),
     password_hash: String(row.password_hash),
+    session_version: Number(row.session_version ?? 1),
   };
+}
+
+export function getOfficeSessionVersion(id: string): number {
+  const row = getDb()
+    .prepare("SELECT session_version FROM office_users WHERE id = ?")
+    .get(id) as { session_version: number } | undefined;
+  return Number(row?.session_version ?? 0);
+}
+
+export function getCheckByIdempotencyKey(key: string): PrestartCheckDetail | null {
+  const row = getDb()
+    .prepare("SELECT id FROM prestart_checks WHERE idempotency_key = ?")
+    .get(key) as { id: string } | undefined;
+  return row ? getCheck(row.id) : null;
+}
+
+export function recordUploadOwner(filename: string, ownerId: string, ownerRole: string): void {
+  getDb()
+    .prepare(
+      `INSERT OR REPLACE INTO upload_files (filename, owner_id, owner_role, created_at)
+       VALUES (?, ?, ?, ?)`,
+    )
+    .run(filename, ownerId, ownerRole, nowIso());
+}
+
+export function driverCanAccessUpload(driverId: string, filename: string): boolean {
+  const owned = getDb()
+    .prepare("SELECT owner_id FROM upload_files WHERE filename = ?")
+    .get(filename) as { owner_id: string } | undefined;
+  if (owned?.owner_id === driverId) return true;
+  const needle = `%${filename}%`;
+  const db = getDb();
+  const checkPhoto = db
+    .prepare(
+      `SELECT 1 AS ok
+       FROM check_item_results r
+       JOIN prestart_checks c ON c.id = r.check_id
+       WHERE c.driver_id = ? AND r.photo_url LIKE ?
+       LIMIT 1`,
+    )
+    .get(driverId, needle);
+  if (checkPhoto) return true;
+  const ticketPhoto = db
+    .prepare("SELECT 1 AS ok FROM driver_tickets WHERE driver_id = ? AND photo_path LIKE ? LIMIT 1")
+    .get(driverId, needle);
+  if (ticketPhoto) return true;
+  const feedbackPhoto = db
+    .prepare("SELECT 1 AS ok FROM app_feedback WHERE user_id = ? AND photo_path LIKE ? LIMIT 1")
+    .get(driverId, needle);
+  return Boolean(feedbackPhoto);
 }
 
 function normalizeEmail(value: string | null | undefined): string | null {
@@ -1509,6 +1622,11 @@ export function getCheck(id: string): PrestartCheckDetail | null {
 
 export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
   const db = getDb();
+  const idempotencyKey = payload.idempotency_key?.trim() || "";
+  if (idempotencyKey) {
+    const existing = getCheckByIdempotencyKey(idempotencyKey);
+    if (existing) return existing;
+  }
   const machine = getMachine(payload.machine_id);
   if (!machine) {
     throw new Error("Machine not found");
@@ -1523,6 +1641,18 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
         : "Engine hours must be a valid number",
     );
   }
+  const currentReading =
+    machine.current_reading ??
+    (isRoadVehicle(machine.vehicle_class)
+      ? Number(machine.current_mileage ?? 0)
+      : Number(machine.current_hours ?? 0));
+  if (payload.engine_hours < currentReading) {
+    throw new Error(
+      isRoadVehicle(machine.vehicle_class)
+        ? `Odometer reading cannot be lower than the last recorded ${currentReading} miles`
+        : `Engine hours cannot be lower than the last recorded ${currentReading} hours`,
+    );
+  }
   const master = listSheetItems(machine);
   if (payload.items.length !== master.length) {
     throw new Error("Every check item on this machine's sheet must be answered");
@@ -1534,6 +1664,9 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
     if (!answer) throw new Error(`Missing answer for item ${item.item_order}`);
     if (!["Green", "Orange", "Red", "NA"].includes(answer.result)) {
       throw new Error(`Invalid result for item ${item.item_order}`);
+    }
+    if (item.critical_stop_work && answer.result === "NA") {
+      throw new Error(`Critical item ${item.item_order} cannot be marked N/A`);
     }
     if (answer.result === "Orange" && !answer.orange_note?.trim()) {
       throw new Error(`Orange item ${item.item_order} needs a watchlist note`);
@@ -1570,8 +1703,8 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
     db.prepare(
       `INSERT INTO prestart_checks (
         id, date_time, machine_id, driver_id, operator_name, engine_hours,
-        overall_status, defect_flagged, defect_severity, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        overall_status, defect_flagged, defect_severity, notes, idempotency_key
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       checkId,
       stamp,
@@ -1583,6 +1716,7 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
       hasRed ? 1 : 0,
       worstSeverity,
       payload.notes?.trim() || null,
+      idempotencyKey || null,
     );
 
     const insertResult = db.prepare(`

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { FeedbackModal } from "@/components/FeedbackModal";
+import { pendingOutboxCount, startOutboxSync } from "@/lib/offline-sync";
 
 const NAV = [
   { href: "/", label: "Dashboard", short: "Home" },
@@ -24,6 +25,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [newFeedback, setNewFeedback] = useState(0);
+  const [pendingSync, setPendingSync] = useState(0);
+  const [syncNote, setSyncNote] = useState("");
+  const [needsLogin, setNeedsLogin] = useState(false);
   const loginPage = pathname === "/login";
   const operatorMode = pathname === "/operator" || pathname.startsWith("/operator/");
 
@@ -36,6 +40,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       })
       .catch(() => undefined);
   }, [loginPage, operatorMode, pathname]);
+
+  useEffect(() => {
+    if (!operatorMode) return;
+    pendingOutboxCount().then(setPendingSync).catch(() => undefined);
+    return startOutboxSync((result) => {
+      setPendingSync(result.pending);
+      setNeedsLogin(result.needsLogin);
+      if (result.sent > 0) setSyncNote("Sent to office");
+    });
+  }, [operatorMode]);
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
@@ -67,6 +81,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="text-[11px] text-white/70">Operator Mode</div>
           </Link>
           <div className="flex items-center gap-2">
+            {pendingSync > 0 && (
+              <span className="rounded-full bg-[var(--amber)] px-2 py-1 text-xs font-extrabold text-[var(--ink)]">
+                {pendingSync} pending
+              </span>
+            )}
+            {syncNote && (
+              <span className="rounded-full bg-[var(--green-bg)] px-2 py-1 text-xs font-extrabold text-[var(--green)]">
+                {syncNote}
+              </span>
+            )}
             <button
               type="button"
               className="yard-btn yard-btn-primary !min-h-10 !py-2 text-sm"
@@ -83,6 +107,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         </header>
+        {needsLogin && (
+          <p className="mx-4 mt-3 rounded-xl bg-[var(--orange-bg)] p-3 font-bold text-[var(--orange)]">
+            Your session expired. Sign in again to send the check saved on this phone.
+          </p>
+        )}
         <main className="px-4 py-5 sm:px-6 max-w-3xl mx-auto pb-10">{children}</main>
         <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
       </div>

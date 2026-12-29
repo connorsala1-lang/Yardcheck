@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
 import { requireOffice, requireSession } from "@/lib/auth-guard";
-import { createFeedback, feedbackCounts, listFeedback } from "@/lib/db";
+import { createFeedback, feedbackCounts, listFeedback, recordUploadOwner } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import { uploadsDir } from "@/lib/paths";
 import { FEEDBACK_CATEGORIES } from "@/lib/types";
@@ -80,5 +80,9 @@ export async function POST(request: Request) {
     page_path: page_path || null,
     photo_path,
   });
+  if (photo_path) {
+    const filename = photo_path.replace(/^\/api\/uploads\//, "");
+    recordUploadOwner(filename, auth.user.driver_id || auth.user.id, auth.user.role);
+  }
   return jsonOk({ feedback }, 201);
 }

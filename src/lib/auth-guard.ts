@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { getCheck, getDriver } from "./db";
+import { getCheck, getDriver, getOfficeSessionVersion } from "./db";
 import { jsonError } from "./http";
 import {
   SESSION_COOKIE,
@@ -9,7 +9,16 @@ import {
 
 export async function getRequestSession(): Promise<SessionUser | null> {
   const jar = await cookies();
-  return readSessionToken(jar.get(SESSION_COOKIE)?.value);
+  const user = readSessionToken(jar.get(SESSION_COOKIE)?.value);
+  if (!user) return null;
+  if (user.role === "driver") {
+    const driver = getDriver(user.driver_id || user.id);
+    if (!driver?.active) return null;
+    if ((user.session_version ?? 1) !== (driver.session_version ?? 1)) return null;
+    return user;
+  }
+  if ((user.session_version ?? 1) !== getOfficeSessionVersion(user.id)) return null;
+  return user;
 }
 
 export async function requireSession(): Promise<

@@ -6,6 +6,17 @@ import { PhotoLightbox, PhotoThumb } from "@/components/PhotoLightbox";
 import { ClassBadge } from "@/components/ClassBadge";
 import { api, uploadPhoto } from "@/lib/api";
 import { meterLabel, meterReading } from "@/lib/format";
+import {
+  cacheJson,
+  clearDraft,
+  compressImage,
+  draftKey,
+  loadDraft,
+  putOutboxItem,
+  readCachedJson,
+  saveDraft,
+  savePhotoBlob,
+} from "@/lib/offline-store";
 import type {
   CheckItemMaster,
   CheckResult,
@@ -23,6 +34,7 @@ type DraftItem = {
   red_description: string;
   photo_url: string;
   photo_busy: boolean;
+  photo_id?: string;
 };
 
 const emptyDraft = (): DraftItem => ({
@@ -32,6 +44,7 @@ const emptyDraft = (): DraftItem => ({
   red_description: "",
   photo_url: "",
   photo_busy: false,
+  photo_id: undefined,
 });
 
 export function CheckSheet({
@@ -57,6 +70,9 @@ export function CheckSheet({
   const [submitted, setSubmitted] = useState<PrestartCheckDetail | null>(null);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [lockedDriver, setLockedDriver] = useState(false);
+  const [offlineBanner, setOfflineBanner] = useState("");
+  const [pendingLock, setPendingLock] = useState(false);
+  const [pendingKey, setPendingKey] = useState("");
 
   useEffect(() => {
     Promise.all([
@@ -64,10 +80,13 @@ export function CheckSheet({
       api<{ drivers: Driver[] }>("/api/drivers"),
       api<{ machines: Machine[] }>("/api/machines"),
     ])
-      .then(([session, driverData, machineData]) => {
+      .then(async ([session, driverData, machineData]) => {
         setDrivers(driverData.drivers);
         setMachines(machineData.machines);
         if (session.user.role === "driver" && session.driver) {
+          window.localStorage.setItem("yc_driver_id", session.driver.id);
+          await cacheJson(`driver:${session.driver.id}`, session.driver);
+          await cacheJson(`machines:${session.driver.id}`, machineData.machines);
           setLockedDriver(true);
           setDriverId(session.driver.id);
           setAllFleet(false);
@@ -80,7 +99,25 @@ export function CheckSheet({
           }
         }
       })
-      .catch((err: Error) => setError(err.message));
+      .catch(async (err: Error) => {
+        const driverIdStored = window.localStorage.getItem("yc_driver_id") || "";
+        const cachedDriver = driverIdStored
+          ? await readCachedJson<Driver>(`driver:${driverIdStored}`)
+          : undefined;
+        const cachedMachines = driverIdStored
+          ? await readCachedJson<Machine[]>(`machines:${driverIdStored}`)
+          : undefined;
+        if (cachedDriver && cachedMachines) {
+          setDrivers([cachedDriver]);
+          setMachines(cachedMachines);
+          setLockedDriver(true);
+          setDriverId(cachedDriver.id);
+          setAllFleet(false);
+          setOfflineBanner("Working offline from the last saved vehicle list.");
+          return;
+        }
+        setError(err.message);
+      });
   }, [initialMachineId]);
 
   const selectedDriver = drivers.find((driver) => driver.id === driverId) ?? null;
@@ -115,17 +152,96 @@ export function CheckSheet({
           : (selectedMachine.current_mileage ?? 0),
       ),
     );
+    const machineIdForSheet = selectedMachine.id;
     api<{ items: CheckItemMaster[] }>(
-      `/api/check-items?machine_id=${encodeURIComponent(selectedMachine.id)}`,
+      `/api/check-items?machine_id=${encodeURIComponent(machineIdForSheet)}`,
     )
-      .then((data) => {
+      .then(async (data) => {
+        if (driverId) await cacheJson(`items:${driverId}:${machineIdForSheet}`, data.items);
         setItems(data.items);
         const next: Record<number, DraftItem> = {};
         for (const item of data.items) next[item.item_order] = emptyDraft();
+        const saved = driverId ? await loadDraft(draftKey(driverId, machineIdForSheet)) : undefined;
+        if (saved) {
+          setEngineHours(saved.engineHours);
+          setNotes(saved.notes);
+          for (const item of data.items) {
+            if (saved.drafts[item.item_order]) {
+              next[item.item_order] = {
+                ...emptyDraft(),
+                ...saved.drafts[item.item_order],
+                result: (saved.drafts[item.item_order].result || "") as DraftItem["result"],
+                red_severity: (saved.drafts[item.item_order].red_severity || "") as DraftItem["red_severity"],
+                photo_busy: false,
+              };
+            }
+          }
+        }
         setDrafts(next);
       })
-      .catch((err: Error) => setError(err.message));
-  }, [selectedMachine]);
+      .catch(async (err: Error) => {
+        const cached = driverId
+          ? await readCachedJson<CheckItemMaster[]>(`items:${driverId}:${machineIdForSheet}`)
+          : undefined;
+        if (cached) {
+          setItems(cached);
+          const next: Record<number, DraftItem> = {};
+          for (const item of cached) next[item.item_order] = emptyDraft();
+          const saved = driverId ? await loadDraft(draftKey(driverId, machineIdForSheet)) : undefined;
+          if (saved) {
+            setEngineHours(saved.engineHours);
+            setNotes(saved.notes);
+            for (const item of cached) {
+              if (saved.drafts[item.item_order]) {
+                next[item.item_order] = {
+                ...emptyDraft(),
+                ...saved.drafts[item.item_order],
+                result: (saved.drafts[item.item_order].result || "") as DraftItem["result"],
+                red_severity: (saved.drafts[item.item_order].red_severity || "") as DraftItem["red_severity"],
+                photo_busy: false,
+              };
+              }
+            }
+          }
+          setDrafts(next);
+          setOfflineBanner("Working offline from the last saved check sheet.");
+          return;
+        }
+        setError(err.message);
+      });
+  }, [selectedMachine, driverId]);
+
+  useEffect(() => {
+    const onSynced = (event: Event) => {
+      const detail = (event as CustomEvent<{ checkId: string; idempotencyKey: string }>).detail;
+      if (!pendingKey || detail.idempotencyKey !== pendingKey) return;
+      api<{ check: PrestartCheckDetail }>(`/api/checks/${encodeURIComponent(detail.checkId)}`)
+        .then((data) => {
+          setSubmitted(data.check);
+          setPendingLock(false);
+          setOfflineBanner("");
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener("yardcheck-synced", onSynced);
+    return () => window.removeEventListener("yardcheck-synced", onSynced);
+  }, [pendingKey]);
+
+  useEffect(() => {
+    if (!driverId || !machineId || items.length === 0 || submitted) return;
+    const handle = window.setTimeout(() => {
+      saveDraft({
+        key: draftKey(driverId, machineId),
+        driverId,
+        machineId,
+        engineHours,
+        notes,
+        drafts,
+        updatedAt: new Date().toISOString(),
+      }).catch(() => undefined);
+    }, 250);
+    return () => window.clearTimeout(handle);
+  }, [driverId, machineId, engineHours, notes, drafts, items.length, submitted]);
 
   const answered = items.filter((item) => drafts[item.item_order]?.result).length;
 
@@ -140,8 +256,20 @@ export function CheckSheet({
     if (!file) return;
     updateDraft(order, { photo_busy: true });
     try {
-      const url = await uploadPhoto(file);
-      updateDraft(order, { photo_url: url, photo_busy: false });
+      const compressed = await compressImage(file);
+      const photoId = crypto.randomUUID();
+      await savePhotoBlob({ id: photoId, blob: compressed, mime: "image/jpeg" });
+      const preview = URL.createObjectURL(compressed);
+      if (!navigator.onLine) {
+        updateDraft(order, { photo_url: preview, photo_id: photoId, photo_busy: false });
+        return;
+      }
+      try {
+        const url = await uploadPhoto(new File([compressed], "defect.jpg", { type: "image/jpeg" }));
+        updateDraft(order, { photo_url: url, photo_id: photoId, photo_busy: false });
+      } catch {
+        updateDraft(order, { photo_url: preview, photo_id: photoId, photo_busy: false });
+      }
     } catch (err) {
       updateDraft(order, { photo_busy: false });
       setError(err instanceof Error ? err.message : "Photo upload failed");
@@ -174,25 +302,101 @@ export function CheckSheet({
         orange_note: draft.orange_note,
         red_severity: draft.red_severity || undefined,
         red_description: draft.red_description,
-        photo_url: draft.photo_url || undefined,
+        photo_url: draft.photo_url?.startsWith("blob:") ? undefined : draft.photo_url || undefined,
       });
     }
+    const idempotencyKey = crypto.randomUUID();
+    const payload = {
+      machine_id: selectedMachine.id,
+      driver_id: selectedDriver?.id ?? null,
+      operator_name: operator,
+      engine_hours: Number(engineHours),
+      notes,
+      items: payloadItems,
+      idempotency_key: idempotencyKey,
+    };
+    const queueOffline = async () => {
+      await putOutboxItem({
+        id: idempotencyKey,
+        driverId: selectedDriver?.id || driverId,
+        createdAt: new Date().toISOString(),
+        payload: {
+          ...payload,
+          items: items.map((item) => {
+            const draft = drafts[item.item_order]!;
+            return {
+              master_item_id: item.id,
+              item_order: item.item_order,
+              check_item: item.check_item,
+              result: draft.result,
+              orange_note: draft.orange_note,
+              red_severity: draft.red_severity || undefined,
+              red_description: draft.red_description,
+              photo_url: draft.photo_url?.startsWith("blob:") ? undefined : draft.photo_url || undefined,
+              photo_id: draft.photo_id,
+            };
+          }),
+        },
+        machine: selectedMachine,
+        driver: selectedDriver,
+        status: "pending",
+      });
+      if (selectedDriver?.id) await clearDraft(draftKey(selectedDriver.id, selectedMachine.id));
+      setPendingLock(true);
+      setPendingKey(idempotencyKey);
+      setOfflineBanner("Saved on phone - will send when you have signal");
+      setSubmitted({
+        id: `LOCAL-${idempotencyKey.slice(0, 8)}`,
+        date_time: new Date().toISOString(),
+        machine_id: selectedMachine.id,
+        driver_id: selectedDriver?.id ?? null,
+        operator_name: operator,
+        engine_hours: Number(engineHours),
+        overall_status: payloadItems.some((item) => item.result === "Red")
+          ? "Red"
+          : payloadItems.some((item) => item.result === "Orange")
+            ? "Orange"
+            : "Green",
+        defect_flagged: payloadItems.some((item) => item.result === "Red"),
+        defect_severity: null,
+        notes: notes || null,
+        machine_name: selectedMachine.name,
+        machine_category: selectedMachine.category,
+        machine_vehicle_class: selectedMachine.vehicle_class,
+        machine_make_model: selectedMachine.make_model,
+        machine_registration: selectedMachine.registration,
+        items: payloadItems.map((item, index) => ({
+          id: index + 1,
+          check_id: `LOCAL-${idempotencyKey.slice(0, 8)}`,
+          master_item_id: item.master_item_id,
+          item_order: item.item_order,
+          check_item: item.check_item,
+          result: item.result,
+          orange_note: item.orange_note ?? null,
+          red_severity: item.red_severity ?? null,
+          red_description: item.red_description ?? null,
+          photo_url: drafts[item.item_order]?.photo_url || null,
+        })),
+      });
+    };
     setBusy(true);
     try {
+      if (!navigator.onLine) {
+        await queueOffline();
+        return;
+      }
       const data = await api<{ check: PrestartCheckDetail }>("/api/checks", {
         method: "POST",
-        body: JSON.stringify({
-          machine_id: selectedMachine.id,
-          driver_id: selectedDriver?.id ?? null,
-          operator_name: operator,
-          engine_hours: Number(engineHours),
-          notes,
-          items: payloadItems,
-        }),
+        body: JSON.stringify(payload),
       });
+      if (selectedDriver?.id) await clearDraft(draftKey(selectedDriver.id, selectedMachine.id));
       setSubmitted(data.check);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not submit check");
+      try {
+        await queueOffline();
+      } catch {
+        setError(err instanceof Error ? err.message : "Could not submit check");
+      }
     } finally {
       setBusy(false);
     }
@@ -200,12 +404,19 @@ export function CheckSheet({
 
   if (submitted) {
     return (
-      <LockedCheckSheet
-        check={submitted}
-        driver={selectedDriver}
-        machine={selectedMachine}
-        operatorMode={operatorMode}
-      />
+      <div className="space-y-3">
+        {pendingLock && (
+          <p className="rounded-xl bg-[var(--orange-bg)] p-3 font-bold text-[var(--orange)]">
+            Saved on phone - will send when you have signal
+          </p>
+        )}
+        <LockedCheckSheet
+          check={submitted}
+          driver={selectedDriver}
+          machine={selectedMachine}
+          operatorMode={operatorMode}
+        />
+      </div>
     );
   }
 
@@ -217,6 +428,12 @@ export function CheckSheet({
         </p>
         <h1 className="display text-4xl">Check sheet</h1>
       </div>
+
+      {offlineBanner && (
+        <p className="rounded-xl bg-[var(--orange-bg)] p-3 font-bold text-[var(--orange)]">
+          {offlineBanner}
+        </p>
+      )}
 
       <section className="yard-card p-4 space-y-3">
         {lockedDriver || operatorMode ? (
@@ -367,7 +584,9 @@ export function CheckSheet({
                         ["Red", "Red", "Defect", "traffic-red"],
                         ["NA", "N/A", "Not applicable", "traffic-na"],
                       ] as const
-                    ).map(([value, label, hint, klass]) => (
+                    )
+                      .filter(([value]) => !(item.critical_stop_work && value === "NA"))
+                      .map(([value, label, hint, klass]) => (
                       <button
                         key={value}
                         type="button"

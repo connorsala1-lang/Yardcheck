@@ -6,6 +6,7 @@ import { ClassBadge } from "@/components/ClassBadge";
 import { DriverTicketsWallet } from "@/components/DriverTicketsWallet";
 import { api } from "@/lib/api";
 import { meterReading } from "@/lib/format";
+import { cacheJson, readCachedJson } from "@/lib/offline-store";
 import type { Driver, Machine } from "@/lib/types";
 
 export default function OperatorPage() {
@@ -18,11 +19,28 @@ export default function OperatorPage() {
       api<{ driver: Driver | null }>("/api/auth/me"),
       api<{ machines: Machine[] }>("/api/machines"),
     ])
-      .then(([session, machineData]) => {
+      .then(async ([session, machineData]) => {
         setDriver(session.driver);
         setMachines(machineData.machines);
+        if (session.driver) {
+          window.localStorage.setItem("yc_driver_id", session.driver.id);
+          await cacheJson(`driver:${session.driver.id}`, session.driver);
+          await cacheJson(`machines:${session.driver.id}`, machineData.machines);
+        }
       })
-      .catch((err: Error) => setError(err.message));
+      .catch(async (err: Error) => {
+        const driverId = window.localStorage.getItem("yc_driver_id") || "";
+        const cachedDriver = driverId ? await readCachedJson<Driver>(`driver:${driverId}`) : undefined;
+        const cachedMachines = driverId
+          ? await readCachedJson<Machine[]>(`machines:${driverId}`)
+          : undefined;
+        if (cachedDriver && cachedMachines) {
+          setDriver(cachedDriver);
+          setMachines(cachedMachines);
+          return;
+        }
+        setError(err.message);
+      });
   }, []);
 
   const assigned = driver

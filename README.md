@@ -13,6 +13,8 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000). The SQLite database is created at `data/yardcheck.db` on first boot and seeded automatically. Uploaded defect photos are stored in `data/uploads`.
 
+Local development generates a session secret and login credentials when the production env vars are unset, and prints those local-only values to the server console. Do not reuse them in production.
+
 Production:
 
 ```bash
@@ -27,7 +29,7 @@ npm start
 - Runtime: Node
 - Build command: `npm ci && npm run build`
 - Start command: `npm start`
-- Environment: no extra variables are required. Render sets `PORT` automatically.
+- Environment: Render sets `PORT` automatically. Production also requires `SESSION_SECRET`, `YARDCHECK_OFFICE_PASSWORD`, and `YARDCHECK_DRIVER_PINS`. If any of those are missing, logins and sessions fail closed.
 
 ## Core routes
 

@@ -30,7 +30,7 @@ export async function GET(
   return new Response(new Uint8Array(fs.readFileSync(filePath)), {
     headers: {
       "Content-Type": TYPES[ext] ?? "application/octet-stream",
-      "Cache-Control": "private, max-age=31536000, immutable",
+      "Cache-Control": "private, no-store",
     },
   });
 }

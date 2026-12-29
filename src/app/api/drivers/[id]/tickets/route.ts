@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
 import { canAccessDriverRecord, requireSession } from "@/lib/auth-guard";
-import { createDriverTicket, getDriver, listDriverTickets } from "@/lib/db";
+import { createDriverTicket, getDriver, listDriverTickets, recordUploadOwner } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import { uploadsDir } from "@/lib/paths";
 import { TICKET_TYPES } from "@/lib/types";
@@ -26,7 +26,7 @@ async function authorize(driverId: string) {
   return auth;
 }
 
-async function savePhoto(file: File): Promise<string> {
+async function savePhoto(file: File, driverId: string): Promise<string> {
   if (file.size > 8 * 1024 * 1024) throw new Error("Photo must be 8 MB or smaller");
   const type = file.type || "image/jpeg";
   const ext =
@@ -38,6 +38,7 @@ async function savePhoto(file: File): Promise<string> {
   const filename = `${randomUUID()}${ext === ".jpeg" ? ".jpg" : ext}`;
   const buffer = Buffer.from(await file.arrayBuffer());
   fs.writeFileSync(path.join(uploadsDir(), filename), buffer);
+  recordUploadOwner(filename, driverId, "driver");
   return `/api/uploads/${filename}`;
 }
 
@@ -78,7 +79,7 @@ export async function POST(
       photo_path = String(form.get("photo_path") ?? "").trim() || null;
       const file = form.get("file") ?? form.get("photo");
       if (file instanceof File && file.size > 0) {
-        photo_path = await savePhoto(file);
+        photo_path = await savePhoto(file, driverId);
       }
     } else {
       const body = await request.json().catch(() => ({}));

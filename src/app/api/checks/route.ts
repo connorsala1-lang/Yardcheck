@@ -1,5 +1,5 @@
 import { driverAssignedTo, requireOffice, requireSession } from "@/lib/auth-guard";
-import { getDriver, listChecks, submitCheck } from "@/lib/db";
+import { getCheckByIdempotencyKey, getDriver, listChecks, submitCheck } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import type { CheckSubmitPayload } from "@/lib/types";
 
@@ -26,8 +26,11 @@ export async function POST(request: Request) {
       body.driver_id = driverId;
       body.operator_name = driver?.name || auth.user.name;
     }
+    const existing = body.idempotency_key?.trim()
+      ? getCheckByIdempotencyKey(body.idempotency_key.trim())
+      : null;
     const check = submitCheck(body);
-    return jsonOk({ check }, 201);
+    return jsonOk({ check }, existing ? 200 : 201);
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : "Could not save check");
   }

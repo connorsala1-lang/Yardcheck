@@ -1,9 +1,12 @@
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const driverId =
+    typeof window !== "undefined" ? window.localStorage.getItem("yc_driver_id") || "" : "";
   const response = await fetch(path, {
     ...init,
     credentials: "include",
     headers: {
       ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+      ...(driverId ? { "x-yardcheck-driver": driverId } : {}),
       ...(init?.headers ?? {}),
     },
     cache: "no-store",

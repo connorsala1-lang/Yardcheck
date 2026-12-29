@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { getSessionSecret } from "@/lib/session-secret";
 
 const SESSION_COOKIE = "yc_session";
 const OFFICE_PREFIXES = [
@@ -13,8 +14,8 @@ const OFFICE_PREFIXES = [
   "/feedback",
 ];
 
-function sessionSecret(): string {
-  return process.env.YARDCHECK_SESSION_SECRET?.trim() || "yardcheck-kph-fife-session-fallback";
+function sessionSecret(): string | null {
+  return getSessionSecret();
 }
 
 function base64UrlToBytes(value: string): Uint8Array {
@@ -25,11 +26,13 @@ function base64UrlToBytes(value: string): Uint8Array {
 
 async function readRole(token: string | undefined): Promise<"driver" | "office" | null> {
   if (!token || !token.includes(".")) return null;
+  const secret = sessionSecret();
+  if (!secret) return null;
   const [body, signature] = token.split(".");
   if (!body || !signature) return null;
   const key = await crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(sessionSecret()),
+    new TextEncoder().encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
@@ -116,6 +119,8 @@ export async function middleware(request: NextRequest) {
 
   return NextResponse.next();
 }
+
+export const runtime = "nodejs";
 
 export const config = {
   matcher: ["/((?!_next/static|_next/image).*)"],

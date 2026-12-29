@@ -43,5 +43,7 @@ next-env.d.ts
 # YardCheck persistent data
 /data/*.db
 /data/*.db-*
+/data/.dev-session-secret
+/data/.dev-auth.json
 /data/uploads/*
 !/data/uploads/.gitkeep

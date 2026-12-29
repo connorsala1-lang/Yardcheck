@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
 import { requireSession } from "@/lib/auth-guard";
+import { recordUploadOwner } from "@/lib/db";
 import { uploadsDir } from "@/lib/paths";
 import { jsonError, jsonOk } from "@/lib/http";
 
@@ -33,5 +34,6 @@ export async function POST(request: Request) {
   const filename = `${randomUUID()}${ext === ".jpeg" ? ".jpg" : ext}`;
   const buffer = Buffer.from(await file.arrayBuffer());
   fs.writeFileSync(path.join(uploadsDir(), filename), buffer);
+  recordUploadOwner(filename, auth.user.driver_id || auth.user.id, auth.user.role);
   return jsonOk({ url: `/api/uploads/${filename}`, filename }, 201);
 }
