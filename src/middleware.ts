@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { loginPathFor, postLoginPath } from "@/lib/return-to";
-import { getSessionSecret } from "@/lib/session-secret";
 
 const SESSION_COOKIE = "yc_session";
 const OFFICE_PREFIXES = [
@@ -17,7 +16,10 @@ const OFFICE_PREFIXES = [
 ];
 
 function sessionSecret(): string | null {
-  return getSessionSecret();
+  // Edge middleware cannot read the local secret file. Route handlers still
+  // enforce the full session check, including the development file secret.
+  const secret = process.env.SESSION_SECRET?.trim();
+  return secret || null;
 }
 
 function base64UrlToBytes(value: string): Uint8Array {
@@ -133,8 +135,6 @@ export async function middleware(request: NextRequest) {
 
   return NextResponse.next();
 }
-
-export const runtime = "nodejs";
 
 export const config = {
   matcher: ["/((?!_next/static|_next/image).*)"],
