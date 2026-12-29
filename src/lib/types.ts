@@ -271,6 +271,13 @@ export interface Defect {
   photo_url: string | null;
   rating: DefectRating;
   machine_name?: string;
+  workflow_status?: "reported" | "fixed" | "signed_off";
+  fitter_name?: string | null;
+  fixed_at?: string | null;
+  fixed_note?: string | null;
+  fixed_photo_url?: string | null;
+  signed_off_by?: string | null;
+  signed_off_at?: string | null;
 }
 
 export interface JobCost {

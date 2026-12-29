@@ -105,8 +105,15 @@ export function MachineDrawer({
     }
   }
 
-  async function resolve(defect: Defect) {
-    await api(`/api/defects/${defect.id}`, { method: "PATCH", body: JSON.stringify({}) });
+  async function act(defect: Defect, action: "mark_fixed" | "sign_off" | "send_back") {
+    await api(`/api/defects/${defect.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        action,
+        expected_status: defect.workflow_status || "reported",
+        fitter_name: action === "mark_fixed" ? window.prompt("Fitter name") || "" : undefined,
+      }),
+    });
     await load();
     onChanged?.();
   }
@@ -139,9 +146,18 @@ export function MachineDrawer({
               {data.defects.map((defect) => (
                 <div key={defect.id} className="yard-card p-3 space-y-2">
                   <p>{defect.description}</p>
-                  <button type="button" className="yard-btn yard-btn-dark" onClick={() => resolve(defect)}>
-                    Mark Resolved
+                  <button
+                    type="button"
+                    className="yard-btn yard-btn-dark"
+                    onClick={() => act(defect, (defect.workflow_status || "reported") === "fixed" ? "sign_off" : "mark_fixed")}
+                  >
+                    {(defect.workflow_status || "reported") === "fixed" ? "Sign off" : "Mark fixed by fitter"}
                   </button>
+                  {(defect.workflow_status || "reported") === "fixed" && (
+                    <button type="button" className="yard-btn yard-btn-ghost" onClick={() => act(defect, "send_back")}>
+                      Not fixed — send back
+                    </button>
+                  )}
                 </div>
               ))}
             </section>

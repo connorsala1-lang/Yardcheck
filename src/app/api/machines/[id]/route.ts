@@ -1,5 +1,5 @@
 import { driverAssignedTo, requireOffice, requireSession } from "@/lib/auth-guard";
-import { deleteMachine, getMachine, updateMachine, withLatestChecks } from "@/lib/db";
+import { deleteMachine, getMachine, machineHasOpenStopWork, updateMachine, withLatestChecks } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import {
   MACHINE_CATEGORIES,
@@ -44,6 +44,9 @@ export async function PATCH(
   const machineId = decodeURIComponent(id);
   if (!getMachine(machineId)) return jsonError("Machine not found", 404);
   const body = await request.json();
+  if (body.status === "In service" && machineHasOpenStopWork(machineId)) {
+    return jsonError("This machine stays stopped until every stop-work defect is signed off", 409);
+  }
   if (body.category && !MACHINE_CATEGORIES.includes(body.category)) {
     return jsonError("Choose a valid machine category");
   }

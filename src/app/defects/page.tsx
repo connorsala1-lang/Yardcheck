@@ -35,18 +35,21 @@ function DefectsPageInner() {
     load().catch((err: Error) => setError(err.message));
   }, []);
 
-  async function resolve(defect: Defect) {
+  async function act(defect: Defect, action: "mark_fixed" | "sign_off" | "send_back") {
     setError("");
     try {
       await api(`/api/defects/${defect.id}`, {
         method: "PATCH",
         body: JSON.stringify({
+          action,
+          expected_status: defect.workflow_status || "reported",
+          fitter_name: action === "mark_fixed" ? window.prompt("Fitter name") || "" : undefined,
           repair_cost_gbp: costs[defect.id] ? Number(costs[defect.id]) : null,
         }),
       });
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not resolve defect");
+      setError(err instanceof Error ? err.message : "Could not update defect");
     }
   }
 
@@ -123,10 +126,17 @@ function DefectsPageInner() {
               <button
                 type="button"
                 className="yard-btn yard-btn-dark"
-                onClick={() => resolve(defect)}
+                onClick={() =>
+                  act(defect, (defect.workflow_status || "reported") === "fixed" ? "sign_off" : "mark_fixed")
+                }
               >
-                Mark Resolved
+                {(defect.workflow_status || "reported") === "reported" ? "Mark fixed by fitter" : "Sign off"}
               </button>
+              {(defect.workflow_status || "reported") === "fixed" && (
+                <button type="button" className="yard-btn yard-btn-ghost" onClick={() => act(defect, "send_back")}>
+                  Not fixed — send back
+                </button>
+              )}
             </div>
             {defect.repair_cost_gbp != null && (
               <p className="mt-2 text-sm">Last cost {gbp(defect.repair_cost_gbp)}</p>

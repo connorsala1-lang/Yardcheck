@@ -198,6 +198,15 @@ function mapDefect(row: Record<string, unknown>): Defect {
     photo_url: (row.photo_url as string | null) ?? null,
     rating: row.rating as Defect["rating"],
     machine_name: row.machine_name ? String(row.machine_name) : undefined,
+    workflow_status:
+      (row.workflow_status as Defect["workflow_status"]) ||
+      (row.status === "Resolved" ? "signed_off" : "reported"),
+    fitter_name: (row.fitter_name as string | null) ?? null,
+    fixed_at: (row.fixed_at as string | null) ?? null,
+    fixed_note: (row.fixed_note as string | null) ?? null,
+    fixed_photo_url: (row.fixed_photo_url as string | null) ?? null,
+    signed_off_by: (row.signed_off_by as string | null) ?? null,
+    signed_off_at: (row.signed_off_at as string | null) ?? null,
   };
 }
 
@@ -524,6 +533,32 @@ function ensurePhase2Schema(db: SqliteDb) {
       reviewed_at TEXT NOT NULL
     );
   `);
+  addColumn(db, "defects", "workflow_status", "TEXT NOT NULL DEFAULT 'reported'");
+  addColumn(db, "defects", "fitter_name", "TEXT");
+  addColumn(db, "defects", "fixed_at", "TEXT");
+  addColumn(db, "defects", "fixed_note", "TEXT");
+  addColumn(db, "defects", "fixed_photo_url", "TEXT");
+  addColumn(db, "defects", "signed_off_by", "TEXT");
+  addColumn(db, "defects", "signed_off_at", "TEXT");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS defect_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      defect_id TEXT NOT NULL REFERENCES defects(id),
+      action TEXT NOT NULL,
+      from_status TEXT,
+      to_status TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      actor_name TEXT NOT NULL,
+      note TEXT,
+      created_at TEXT NOT NULL
+    );
+  `);
+  db.prepare(
+    "UPDATE defects SET workflow_status = 'signed_off' WHERE status = 'Resolved' AND (workflow_status IS NULL OR workflow_status = 'reported')",
+  ).run();
+  db.prepare(
+    "UPDATE defects SET workflow_status = 'reported' WHERE status = 'Open' AND (workflow_status IS NULL OR workflow_status = '')",
+  ).run();
 }
 
 function ensureCheckColumns(db: SqliteDb) {
@@ -2106,6 +2141,7 @@ export function submitCheck(payload: CheckSubmitPayload): PrestartCheckDetail {
 export function listDefects(filters?: {
   rating?: "Red" | "Orange";
   status?: "Open" | "Resolved";
+  workflow?: string;
 }): Defect[] {
   const clauses: string[] = [];
   const params: unknown[] = [];
@@ -2116,6 +2152,10 @@ export function listDefects(filters?: {
   if (filters?.status) {
     clauses.push("d.status = ?");
     params.push(filters.status);
+  }
+  if (filters?.workflow) {
+    clauses.push("d.workflow_status = ?");
+    params.push(filters.workflow);
   }
   const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
   const rows = getDb()
@@ -2128,6 +2168,82 @@ export function listDefects(filters?: {
     )
     .all(...params) as Record<string, unknown>[];
   return rows.map(mapDefect);
+}
+
+export function transitionDefect(input: {
+  id: string;
+  action: "mark_fixed" | "sign_off" | "send_back";
+  expectedStatus?: string;
+  actorId: string;
+  actorName: string;
+  fitterName?: string;
+  note?: string;
+  photoUrl?: string;
+  repairCost?: number | null;
+}): Defect {
+  const db = getDb();
+  const tx = db.transaction(() => {
+    const row = db.prepare("SELECT * FROM defects WHERE id = ?").get(input.id) as Record<string, unknown> | undefined;
+    if (!row) throw new Error("Defect not found");
+    const current = String(row.workflow_status || (row.status === "Resolved" ? "signed_off" : "reported"));
+    if (input.expectedStatus && input.expectedStatus !== current) {
+      const error = new Error("This defect changed. Refresh and try again.") as Error & { status?: number };
+      error.status = 409;
+      throw error;
+    }
+    const stamp = nowIso();
+    let next = current;
+    if (input.action === "mark_fixed") {
+      if (current !== "reported") throw Object.assign(new Error("Only a reported defect can be marked fixed"), { status: 409 });
+      if (!input.fitterName?.trim()) throw new Error("Enter the fitter name");
+      next = "fixed";
+      db.prepare(
+        `UPDATE defects SET workflow_status = 'fixed', fitter_name = ?, fixed_at = ?, fixed_note = ?, fixed_photo_url = ? WHERE id = ?`,
+      ).run(input.fitterName.trim(), stamp, input.note?.trim() || null, input.photoUrl || null, input.id);
+    } else if (input.action === "send_back") {
+      if (current !== "fixed") throw Object.assign(new Error("Only a fixed defect can be sent back"), { status: 409 });
+      next = "reported";
+      db.prepare(`UPDATE defects SET workflow_status = 'reported', status = 'Open' WHERE id = ?`).run(input.id);
+    } else if (input.action === "sign_off") {
+      if (current !== "fixed") throw Object.assign(new Error("Sign off a defect after the fitter has fixed it"), { status: 409 });
+      next = "signed_off";
+      db.prepare(
+        `UPDATE defects SET workflow_status = 'signed_off', status = 'Resolved', resolved_date = ?, signed_off_by = ?, signed_off_at = ?, repair_cost_gbp = ? WHERE id = ?`,
+      ).run(todayDate(), input.actorName, stamp, input.repairCost ?? row.repair_cost_gbp ?? null, input.id);
+      if (row.rating === "Red" && row.severity === "Stop work immediately") {
+        const remaining = db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM defects
+             WHERE machine_id = ? AND status = 'Open' AND rating = 'Red' AND severity = 'Stop work immediately'`,
+          )
+          .get(String(row.machine_id)) as { n: number };
+        if (remaining.n === 0) {
+          db.prepare("UPDATE machines SET status = 'In service', updated_at = ? WHERE id = ?").run(stamp, String(row.machine_id));
+        }
+      }
+    } else {
+      throw new Error("Unknown defect action");
+    }
+    db.prepare(
+      `INSERT INTO defect_events (defect_id, action, from_status, to_status, actor_id, actor_name, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(input.id, input.action, current, next, input.actorId, input.actorName, input.note?.trim() || null, stamp);
+  });
+  tx();
+  const updated = db
+    .prepare(`SELECT d.*, m.name AS machine_name FROM defects d JOIN machines m ON m.id = d.machine_id WHERE d.id = ?`)
+    .get(input.id) as Record<string, unknown>;
+  return mapDefect(updated);
+}
+
+export function machineHasOpenStopWork(machineId: string): boolean {
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS n FROM defects
+       WHERE machine_id = ? AND status = 'Open' AND rating = 'Red' AND severity = 'Stop work immediately'`,
+    )
+    .get(machineId) as { n: number };
+  return row.n > 0;
 }
 
 export function resolveDefect(
