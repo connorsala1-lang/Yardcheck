@@ -1,7 +1,10 @@
-const CACHE = "yardcheck-shell-v2";
+const CACHE = "yardcheck-shell-v3";
 const SHELL = [
   "/login",
   "/operator",
+  "/operator/tickets",
+  "/operator/me",
+  "/operator/offline-check",
   "/manifest.json",
   "/apple-touch-icon.png",
   "/icon-192.png",
@@ -37,7 +40,11 @@ self.addEventListener("fetch", (event) => {
     url.pathname === "/api/machines" ||
     url.pathname === "/api/auth/me" ||
     url.pathname === "/api/drivers" ||
-    url.pathname.startsWith("/api/check-items");
+    url.pathname === "/api/operator/home" ||
+    url.pathname.startsWith("/api/check-items") ||
+    url.pathname.startsWith("/api/operator/machines/") ||
+    url.pathname.includes("/tickets") ||
+    url.pathname.startsWith("/api/uploads/");
 
   if (isDriverApi) {
     event.respondWith(
@@ -64,12 +71,13 @@ self.addEventListener("fetch", (event) => {
         return response;
       })
       .catch(() =>
-        caches.match(request).then(
-          (cached) =>
-            cached ||
-            caches.match("/operator") ||
-            caches.match("/login"),
-        ),
+        caches.match(request).then((cached) => {
+          if (cached) return cached;
+          if (url.pathname.startsWith("/operator/check/")) {
+            return caches.match("/operator/offline-check");
+          }
+          return caches.match("/operator") || caches.match("/login");
+        }),
       ),
   );
 });

@@ -65,7 +65,8 @@ export type OutboxItem = {
   };
   machine: unknown;
   driver: unknown;
-  status: "pending" | "needs_login";
+  status: "pending" | "needs_login" | "failed";
+  lastError?: string;
 };
 
 function openDb(): Promise<IDBDatabase> {
@@ -99,7 +100,12 @@ async function withStore<T>(
 }
 
 export function draftKey(driverId: string, machineId: string): string {
+  if (driverId.startsWith("office:")) return `${driverId}:${machineId}`;
   return `${driverId}:${machineId}`;
+}
+
+export function officeDraftKey(officeId: string, machineId: string): string {
+  return `office:${officeId}:${machineId}`;
 }
 
 export async function saveDraft(draft: OfflineDraft): Promise<void> {

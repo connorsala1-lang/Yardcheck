@@ -49,14 +49,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [loginPage, operatorMode, pathname]);
 
   useEffect(() => {
-    if (!operatorMode) return;
-    pendingOutboxCount().then(setPendingSync).catch(() => undefined);
+    if (loginPage) return;
+    const driverId = window.localStorage.getItem("yc_driver_id") || undefined;
+    pendingOutboxCount(driverId).then(setPendingSync).catch(() => undefined);
     return startOutboxSync((result) => {
       setPendingSync(result.pending);
       setNeedsLogin(result.needsLogin);
       if (result.sent > 0) setSyncNote("Sent to office");
     });
-  }, [operatorMode]);
+  }, [loginPage, operatorMode]);
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);

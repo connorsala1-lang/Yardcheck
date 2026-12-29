@@ -12,7 +12,7 @@ import {
 
 const dataDir = mkdtempSync(path.join(tmpdir(), "yc-test-"));
 process.env.YARDCHECK_DATA_DIR = dataDir;
-process.env.NODE_ENV = "test";
+Object.assign(process.env, { NODE_ENV: "test" });
 process.env.SESSION_SECRET = "test-session-secret-not-for-production";
 process.env.YARDCHECK_OFFICE_PASSWORD = "local-office-pass";
 process.env.YARDCHECK_DRIVER_PINS = "DRV-01:9081,DRV-02:9082,DRV-03:9083,DRV-04:9084";
@@ -49,7 +49,7 @@ test("fail closed when SESSION_SECRET is missing in production", () => {
 
 test("meter reading guard and idempotent submit", async () => {
   const { getMachine, listSheetItems, submitCheck, getCheckByIdempotencyKey } = await import(
-    "../src/lib/db.ts"
+    "../src/lib/db"
   );
   const machine = getMachine("KPH-V01");
   assert.ok(machine);

@@ -43,7 +43,25 @@ export default function OperatorPage() {
           api<{ items: unknown[] }>(`/api/check-items?machine_id=${encodeURIComponent(machine.id)}`)
             .then((items) => cacheJson(`items:${data.driver.id}:${machine.id}`, items.items))
             .catch(() => undefined);
+          api<{ defects: unknown[] }>(`/api/operator/machines/${encodeURIComponent(machine.id)}/defects`)
+            .then((defects) => cacheJson(`defects:${data.driver.id}:${machine.id}`, defects.defects))
+            .catch(() => undefined);
+          fetch(`/operator/check/${encodeURIComponent(machine.id)}`, { credentials: "include" }).catch(
+            () => undefined,
+          );
         }
+        fetch(`/api/drivers/${encodeURIComponent(data.driver.id)}/tickets`, { credentials: "include" })
+          .then((response) => (response.ok ? response.json() : null))
+          .then(async (payload) => {
+            if (!payload?.tickets) return;
+            await cacheJson(`tickets:${data.driver.id}`, payload.tickets);
+            for (const ticket of payload.tickets) {
+              if (!ticket.photo_path) continue;
+              const photo = await fetch(ticket.photo_path, { credentials: "include" }).catch(() => null);
+              if (photo?.ok) await cacheJson(`ticket-photo:${ticket.id}`, ticket.photo_path);
+            }
+          })
+          .catch(() => undefined);
       })
       .catch(async (err: Error) => {
         const driverId = window.localStorage.getItem("yc_driver_id") || "";

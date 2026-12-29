@@ -83,7 +83,7 @@ export async function syncOutbox(driverId?: string): Promise<SyncResult> {
     return { sent: 0, pending: (await listOutbox(driverId)).length, needsLogin: false };
   }
   syncing = true;
-  const items = await listOutbox(driverId);
+  const items = (await listOutbox(driverId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   let sent = 0;
   let needsLogin = false;
   let lastSentId: string | undefined;
@@ -111,6 +111,12 @@ export async function syncOutbox(driverId?: string): Promise<SyncResult> {
         });
         break;
       }
+      const { putOutboxItem } = await import("./offline-store");
+      await putOutboxItem({
+        ...item,
+        status: "failed",
+        lastError: error instanceof Error ? error.message : "Could not send this check",
+      });
     }
   }
   return {
@@ -128,7 +134,9 @@ export function startOutboxSync(onChange?: (result: SyncResult) => void): () => 
   let stopped = false;
   const run = () => {
     if (stopped) return;
-    syncOutbox()
+    const driverId =
+      typeof window !== "undefined" ? window.localStorage.getItem("yc_driver_id") || undefined : undefined;
+    syncOutbox(driverId)
       .then((result) => onChange?.(result))
       .catch(() => undefined);
   };

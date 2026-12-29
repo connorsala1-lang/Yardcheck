@@ -14,6 +14,7 @@ import {
   clearDraft,
   draftKey,
   loadDraft,
+  officeDraftKey,
   putOutboxItem,
   readCachedJson,
   saveDraft,
@@ -100,18 +101,21 @@ export function CheckSheet({
   const [undoSection, setUndoSection] = useState<{ section: string; orders: number[] } | null>(null);
   const [startedAt] = useState(() => new Date().toISOString());
   const [idempotencyKey] = useState(() => crypto.randomUUID());
+  const [officeId, setOfficeId] = useState("");
+  const [checklistNote, setChecklistNote] = useState("");
 
-  const ownerKey = driverId || "office";
+  const ownerKey = driverId || (officeId ? `office:${officeId}` : "office");
 
   useEffect(() => {
     Promise.all([
-      api<{ user: { role: string; driver_id?: string }; driver: Driver | null }>("/api/auth/me"),
+      api<{ user: { role: string; id?: string; driver_id?: string }; driver: Driver | null }>("/api/auth/me"),
       api<{ drivers: Driver[] }>("/api/drivers"),
       api<{ machines: Machine[] }>("/api/machines"),
     ])
       .then(async ([session, driverData, machineData]) => {
         setDrivers(driverData.drivers);
         setMachines(machineData.machines);
+        if (session.user.role === "office" && session.user.id) setOfficeId(session.user.id);
         if (session.user.role === "driver" && session.driver) {
           window.localStorage.setItem("yc_driver_id", session.driver.id);
           setLockedDriver(true);
@@ -156,11 +160,15 @@ export function CheckSheet({
     ])
       .then(async ([data, defectData]) => {
         await cacheJson(`items:${ownerKey}:${machineIdForSheet}`, data.items);
+        await cacheJson(`defects:${ownerKey}:${machineIdForSheet}`, defectData.defects);
         setItems(data.items);
         setOpenDefects(defectData.defects);
         const next: Record<number, DraftItem> = {};
         for (const item of data.items) next[item.item_order] = emptyDraft();
-        const saved = await loadDraft(draftKey(ownerKey, machineIdForSheet));
+        const saved =
+          (await loadDraft(draftKey(ownerKey, machineIdForSheet))) ||
+          (officeId ? await loadDraft(officeDraftKey(officeId, machineIdForSheet)) : undefined) ||
+          (!driverId ? await loadDraft(draftKey("office", machineIdForSheet)) : undefined);
         const defectOrders = new Set(
           defectData.defects.map((defect) => defect.item_order).filter((order): order is number => order != null),
         );
@@ -171,7 +179,50 @@ export function CheckSheet({
           setMachinePhoto(saved.machinePhoto || "");
           setMachinePhotoId(saved.machinePhotoId || "");
           setMachinePhotoMissing(saved.machinePhotoMissing || "");
+          const added: string[] = [];
           for (const item of data.items) {
+            if (saved.drafts[item.item_order]) {
+              next[item.item_order] = {
+                ...emptyDraft(),
+                ...saved.drafts[item.item_order],
+                result: (saved.drafts[item.item_order].result || "") as DraftItem["result"],
+                red_severity: (saved.drafts[item.item_order].red_severity || "") as DraftItem["red_severity"],
+                photo_busy: false,
+              };
+            } else {
+              added.push(item.check_item);
+            }
+          }
+          if (added.length) {
+            setChecklistNote(
+              `The office changed this checklist. Your saved answers are kept. New items to check: ${added.join("; ")}`,
+            );
+          }
+        } else {
+          setSpotKey(pickSpot(data.items, defectOrders));
+        }
+        setDrafts(next);
+      })
+      .catch(async (err: Error) => {
+        const cached = await readCachedJson<CheckItemMaster[]>(`items:${ownerKey}:${machineIdForSheet}`);
+        const cachedDefects = await readCachedJson<Defect[]>(`defects:${ownerKey}:${machineIdForSheet}`);
+        if (!cached) {
+          setError(err.message);
+          return;
+        }
+        setItems(cached);
+        setOpenDefects(cachedDefects ?? []);
+        const next: Record<number, DraftItem> = {};
+        for (const item of cached) next[item.item_order] = emptyDraft();
+        const saved = await loadDraft(draftKey(ownerKey, machineIdForSheet));
+        if (saved) {
+          setEngineHours(saved.engineHours || String(currentReading(selectedMachine)));
+          setNotes(saved.notes);
+          setSpotKey(saved.spotKey || pickSpot(cached, new Set()));
+          setMachinePhoto(saved.machinePhoto || "");
+          setMachinePhotoId(saved.machinePhotoId || "");
+          setMachinePhotoMissing(saved.machinePhotoMissing || "");
+          for (const item of cached) {
             if (saved.drafts[item.item_order]) {
               next[item.item_order] = {
                 ...emptyDraft(),
@@ -183,24 +234,12 @@ export function CheckSheet({
             }
           }
         } else {
-          setSpotKey(pickSpot(data.items, defectOrders));
+          setSpotKey(pickSpot(cached, new Set()));
         }
         setDrafts(next);
-      })
-      .catch(async (err: Error) => {
-        const cached = await readCachedJson<CheckItemMaster[]>(`items:${ownerKey}:${machineIdForSheet}`);
-        if (!cached) {
-          setError(err.message);
-          return;
-        }
-        setItems(cached);
-        const next: Record<number, DraftItem> = {};
-        for (const item of cached) next[item.item_order] = emptyDraft();
-        setDrafts(next);
-        setSpotKey(pickSpot(cached, new Set()));
         setOfflineBanner("Working offline from the last saved check sheet.");
       });
-  }, [selectedMachine, ownerKey]);
+  }, [selectedMachine, ownerKey, driverId, officeId]);
 
   useEffect(() => {
     if (!machineId || items.length === 0 || submitted) return;
@@ -433,6 +472,7 @@ export function CheckSheet({
         <p className="font-bold">{answered}/{items.length} checked</p>
       </div>
       {offlineBanner && <p className="rounded-xl bg-[var(--orange-bg)] p-3 font-bold text-[var(--orange)]">{offlineBanner}</p>}
+      {checklistNote && <p className="rounded-xl bg-[var(--orange-bg)] p-3 font-bold text-[var(--orange)]">{checklistNote}</p>}
       {error && <p className="rounded-xl bg-[var(--red-bg)] p-3 font-bold text-[var(--red)]">{error}</p>}
 
       {!operatorMode && !lockedDriver && (

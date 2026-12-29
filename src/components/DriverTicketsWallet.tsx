@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { PhotoLightbox, PhotoThumb } from "@/components/PhotoLightbox";
 import { api, uploadPhoto } from "@/lib/api";
 import { formatDate } from "@/lib/format";
+import { cacheJson, readCachedJson } from "@/lib/offline-store";
 import { TICKET_TYPES, type Driver, type DriverTicket, type TicketStatus } from "@/lib/types";
 
 const STATUS_STYLES: Record<TicketStatus, string> = {
@@ -69,10 +70,21 @@ export function DriverTicketsWallet({
   const [lightbox, setLightbox] = useState<string | null>(null);
 
   async function load(driverId: string) {
-    const data = await api<{ tickets: DriverTicket[] }>(
-      `/api/drivers/${encodeURIComponent(driverId)}/tickets`,
-    );
-    setTickets(data.tickets);
+    try {
+      const data = await api<{ tickets: DriverTicket[] }>(
+        `/api/drivers/${encodeURIComponent(driverId)}/tickets`,
+      );
+      setTickets(data.tickets);
+      await cacheJson(`tickets:${driverId}`, data.tickets);
+    } catch (err) {
+      const cached = await readCachedJson<DriverTicket[]>(`tickets:${driverId}`);
+      if (cached) {
+        setTickets(cached);
+        setError("Showing tickets saved on this phone. Adding, deleting or emailing needs signal.");
+        return;
+      }
+      throw err;
+    }
   }
 
   useEffect(() => {
