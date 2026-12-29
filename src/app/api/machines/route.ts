@@ -1,5 +1,5 @@
 import { requireOffice, requireSession } from "@/lib/auth-guard";
-import { createMachine, getDriver, listMachines } from "@/lib/db";
+import { createMachine, getDriver, listMachines, withLatestChecks } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import {
   MACHINE_CATEGORIES,
@@ -21,7 +21,7 @@ export async function GET() {
     const assigned = new Set(driver?.assigned_machine_ids ?? []);
     return jsonOk({ machines: machines.filter((machine) => assigned.has(machine.id)) });
   }
-  return jsonOk({ machines });
+  return jsonOk({ machines: withLatestChecks(machines) });
 }
 
 export async function POST(request: Request) {

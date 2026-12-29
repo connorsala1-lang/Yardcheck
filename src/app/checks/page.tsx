@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { CheckPdfButton } from "@/components/CheckPdf";
 import { ClassBadge } from "@/components/ClassBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { api } from "@/lib/api";
@@ -29,12 +30,8 @@ export default function ChecksPage() {
       {error && <p className="font-bold text-[var(--red)]">{error}</p>}
       <div className="yard-card divide-y divide-[var(--line)]">
         {checks.map((check) => (
-          <Link
-            key={check.id}
-            href={`/checks/${check.id}`}
-            className="flex items-center justify-between gap-3 px-4 py-3"
-          >
-            <div>
+          <div key={check.id} className="flex items-center justify-between gap-3 px-4 py-3">
+            <Link href={`/checks/${check.id}`} className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2 font-bold">
                 <span>
                   {check.id} · {check.machine_id} · {check.operator_name}
@@ -49,9 +46,20 @@ export default function ChecksPage() {
                   check.engine_hours,
                 )}
               </div>
+            </Link>
+            <div className="flex items-center gap-2">
+              <StatusBadge value={check.overall_status} />
+              <CheckPdfButton
+                compact
+                check={{
+                  id: check.id,
+                  date_time: check.date_time,
+                  operator_name: check.operator_name,
+                  overall_status: check.overall_status,
+                }}
+              />
             </div>
-            <StatusBadge value={check.overall_status} />
-          </Link>
+          </div>
         ))}
       </div>
     </div>

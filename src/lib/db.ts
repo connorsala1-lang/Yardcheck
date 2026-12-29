@@ -31,6 +31,7 @@ import {
   type DriverTicket,
   type FeedbackStatus,
   type JobCost,
+  type LatestCheckSummary,
   type TicketStatus,
   type Machine,
   type MachineCostSummary,
@@ -40,6 +41,7 @@ import {
   type VehicleClass,
 } from "./types";
 import { customScopeForMachine } from "./fleet";
+import { londonToday } from "./london";
 import {
   addMonthsIso,
   predictService,
@@ -56,7 +58,7 @@ function nowIso(): string {
 }
 
 function todayDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  return londonToday();
 }
 
 function asBool(value: unknown): boolean {
@@ -1075,6 +1077,46 @@ export function recordAssetReading(input: {
       input.source,
       input.driver_id ?? null,
     );
+}
+
+export function latestChecksByMachine(): Map<string, LatestCheckSummary> {
+  const rows = getDb()
+    .prepare(
+      `SELECT c.machine_id, c.id, c.date_time, c.operator_name, c.overall_status
+       FROM prestart_checks c
+       INNER JOIN (
+         SELECT machine_id, MAX(date_time) AS max_time
+         FROM prestart_checks
+         GROUP BY machine_id
+       ) latest ON latest.machine_id = c.machine_id AND latest.max_time = c.date_time
+       ORDER BY c.id DESC`,
+    )
+    .all() as Array<{
+    machine_id: string;
+    id: string;
+    date_time: string;
+    operator_name: string;
+    overall_status: LatestCheckSummary["overall_status"];
+  }>;
+  const map = new Map<string, LatestCheckSummary>();
+  for (const row of rows) {
+    if (map.has(row.machine_id)) continue;
+    map.set(row.machine_id, {
+      id: row.id,
+      date_time: row.date_time,
+      operator_name: row.operator_name,
+      overall_status: row.overall_status,
+    });
+  }
+  return map;
+}
+
+export function withLatestChecks(machines: Machine[]): Machine[] {
+  const latest = latestChecksByMachine();
+  return machines.map((machine) => ({
+    ...machine,
+    latest_check: latest.get(machine.id) ?? null,
+  }));
 }
 
 export function listMachines(): Machine[] {

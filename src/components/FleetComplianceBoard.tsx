@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { CheckPdfButton } from "@/components/CheckPdf";
 import { ClassBadge } from "@/components/ClassBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { api } from "@/lib/api";
@@ -441,6 +442,7 @@ export function FleetComplianceBoard({
                 >
                   Mark Serviced
                 </button>
+                <CheckPdfButton check={machine.latest_check} compact />
                 <Link href={`/fleet/${machine.id}`} className="yard-btn yard-btn-ghost !min-h-10">
                   Details
                 </Link>

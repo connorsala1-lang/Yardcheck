@@ -1,51 +1,124 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ClassBadge } from "@/components/ClassBadge";
 import { DriverTicketsWallet } from "@/components/DriverTicketsWallet";
+import { QrScanner } from "@/components/QrScanner";
 import { api } from "@/lib/api";
-import { meterReading } from "@/lib/format";
-import { cacheJson, readCachedJson } from "@/lib/offline-store";
+import { formatDateTime, meterReading } from "@/lib/format";
+import { cacheJson, loadDraft, readCachedJson } from "@/lib/offline-store";
+import { listOutbox } from "@/lib/offline-store";
+import { currentReading } from "@/lib/reading";
 import type { Driver, Machine } from "@/lib/types";
 
+type HomeMachine = Machine & {
+  reading?: number;
+  checked_today?: boolean;
+};
+
+type HomePayload = {
+  driver: Driver;
+  machines: HomeMachine[];
+  defects: Array<{ id: string; machine_id: string; description: string; rating: string }>;
+  last_machine_id: string | null;
+};
+
 export default function OperatorPage() {
-  const [driver, setDriver] = useState<Driver | null>(null);
-  const [machines, setMachines] = useState<Machine[]>([]);
+  const [home, setHome] = useState<HomePayload | null>(null);
+  const [selectedId, setSelectedId] = useState("");
+  const [query, setQuery] = useState("");
+  const [scanOpen, setScanOpen] = useState(false);
+  const [draftMachine, setDraftMachine] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    Promise.all([
-      api<{ driver: Driver | null }>("/api/auth/me"),
-      api<{ machines: Machine[] }>("/api/machines"),
-    ])
-      .then(async ([session, machineData]) => {
-        setDriver(session.driver);
-        setMachines(machineData.machines);
-        if (session.driver) {
-          window.localStorage.setItem("yc_driver_id", session.driver.id);
-          await cacheJson(`driver:${session.driver.id}`, session.driver);
-          await cacheJson(`machines:${session.driver.id}`, machineData.machines);
+    api<HomePayload>("/api/operator/home")
+      .then(async (data) => {
+        setHome(data);
+        window.localStorage.setItem("yc_driver_id", data.driver.id);
+        await cacheJson(`home:${data.driver.id}`, data);
+        await cacheJson(`driver:${data.driver.id}`, data.driver);
+        await cacheJson(`machines:${data.driver.id}`, data.machines);
+        for (const machine of data.machines) {
+          api<{ items: unknown[] }>(`/api/check-items?machine_id=${encodeURIComponent(machine.id)}`)
+            .then((items) => cacheJson(`items:${data.driver.id}:${machine.id}`, items.items))
+            .catch(() => undefined);
         }
       })
       .catch(async (err: Error) => {
         const driverId = window.localStorage.getItem("yc_driver_id") || "";
-        const cachedDriver = driverId ? await readCachedJson<Driver>(`driver:${driverId}`) : undefined;
-        const cachedMachines = driverId
-          ? await readCachedJson<Machine[]>(`machines:${driverId}`)
-          : undefined;
-        if (cachedDriver && cachedMachines) {
-          setDriver(cachedDriver);
-          setMachines(cachedMachines);
+        const cached = driverId ? await readCachedJson<HomePayload>(`home:${driverId}`) : undefined;
+        if (cached) {
+          setHome(cached);
           return;
         }
         setError(err.message);
       });
   }, []);
 
-  const assigned = driver
-    ? machines.filter((machine) => driver.assigned_machine_ids.includes(machine.id))
-    : [];
+  const driver = home?.driver ?? null;
+  const machines = useMemo(() => home?.machines ?? [], [home]);
+
+  useEffect(() => {
+    if (!driver) return;
+    const assigned = new Set(driver.assigned_machine_ids);
+    const stored = window.localStorage.getItem(`yc_last_machine:${driver.id}`) || "";
+    listOutbox(driver.id)
+      .then((rows) => {
+        const queued = rows
+          .filter((row) => assigned.has(row.payload.machine_id))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+        const serverLast = home?.last_machine_id && assigned.has(home.last_machine_id) ? home.last_machine_id : "";
+        const next =
+          (queued && (!serverLast || queued.createdAt > (machines.find((m) => m.id === serverLast)?.latest_check?.date_time || ""))
+            ? queued.payload.machine_id
+            : "") ||
+          (stored && assigned.has(stored) ? stored : "") ||
+          serverLast ||
+          machines[0]?.id ||
+          "";
+        setSelectedId(next);
+        if (next) window.localStorage.setItem(`yc_last_machine:${driver.id}`, next);
+      })
+      .catch(() => {
+        setSelectedId(machines[0]?.id || "");
+      });
+  }, [driver, home?.last_machine_id, machines]);
+
+  const selected = machines.find((machine) => machine.id === selectedId) ?? null;
+
+  useEffect(() => {
+    if (!driver || !selected) {
+      setDraftMachine("");
+      return;
+    }
+    loadDraft(`${driver.id}:${selected.id}`)
+      .then((draft) => {
+        const meaningful = Boolean(
+          draft &&
+            (draft.notes ||
+              draft.engineHours ||
+              Object.values(draft.drafts).some((item) => item.result)),
+        );
+        setDraftMachine(meaningful ? selected.id : "");
+      })
+      .catch(() => setDraftMachine(""));
+  }, [driver, selected]);
+
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return machines;
+    return machines.filter((machine) =>
+      [machine.id, machine.name, machine.make_model, machine.registration]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(needle),
+    );
+  }, [machines, query]);
+
+  const openDefects = home?.defects.filter((defect) => defect.machine_id === selected?.id) ?? [];
 
   return (
     <div className="space-y-4">
@@ -63,42 +136,117 @@ export default function OperatorPage() {
 
       {error && <p className="font-bold text-[var(--red)]">{error}</p>}
 
-      {driver && (
-        <section className="space-y-3">
-          <h2 className="display text-3xl">Your vehicles</h2>
-          {assigned.map((machine) => (
-            <article key={machine.id} className="yard-card p-4">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="display text-3xl">{machine.id}</div>
-                  <ClassBadge value={machine.vehicle_class} />
-                </div>
-                <div className="font-bold">{machine.name}</div>
-                <div className="text-sm text-[var(--ink-soft)]">
-                  {machine.registration ? `${machine.registration} · ` : ""}
-                  {machine.category} ·{" "}
-                  {meterReading(
-                    machine.vehicle_class,
-                    machine.current_hours,
-                    machine.current_mileage,
-                  )}
-                </div>
-              </div>
-              <Link
-                href={`/operator/check/${machine.id}`}
-                className="yard-btn yard-btn-primary w-full mt-3"
-              >
-                Start Check Sheet
-              </Link>
-            </article>
-          ))}
-          {assigned.length === 0 && (
-            <p className="yard-card p-4">No machines assigned to this driver.</p>
+      {selected && (
+        <article className="yard-card p-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="display text-4xl">{selected.id}</div>
+            <ClassBadge value={selected.vehicle_class} />
+          </div>
+          <div className="font-bold text-xl">{selected.name}</div>
+          <p className="text-[var(--ink-soft)]">
+            {selected.make_model}
+            {selected.registration ? ` · ${selected.registration}` : ""}
+          </p>
+          <p>
+            {meterReading(selected.vehicle_class, currentReading(selected), currentReading(selected))}
+          </p>
+          {selected.status === "Stopped" && (
+            <p className="rounded-xl bg-[var(--red-bg)] p-3 text-lg font-extrabold text-[var(--red)]">
+              DO NOT USE
+            </p>
           )}
+          <p>
+            {selected.latest_check
+              ? `Last checked ${formatDateTime(selected.latest_check.date_time)} by ${selected.latest_check.operator_name}`
+              : "Not checked yet"}
+          </p>
+          {selected.checked_today && selected.latest_check && (
+            <p className="font-bold">Already checked today by {selected.latest_check.operator_name}. You can still do another check.</p>
+          )}
+          <p>
+            Open defects: {openDefects.length === 0 ? "none" : openDefects.map((defect) => defect.description).join("; ")}
+          </p>
+          {selected.service_prediction && <p>{selected.service_prediction.pill}</p>}
+          {draftMachine === selected.id && (
+            <Link href={`/operator/check/${selected.id}`} className="yard-btn yard-btn-dark yard-btn-xl w-full">
+              Continue check
+            </Link>
+          )}
+          <Link
+            href={`/operator/check/${selected.id}`}
+            className="yard-btn yard-btn-primary yard-btn-xl w-full"
+            onClick={() => driver && window.localStorage.setItem(`yc_last_machine:${driver.id}`, selected.id)}
+          >
+            Start check: {selected.id}
+          </Link>
+        </article>
+      )}
+
+      {driver && machines.length === 0 && (
+        <p className="yard-card p-4">No machines assigned to this driver.</p>
+      )}
+
+      {driver && machines.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <button type="button" className="yard-btn yard-btn-dark yard-btn-xl" onClick={() => setScanOpen(true)}>
+            Scan QR
+          </button>
+          <button
+            type="button"
+            className="yard-btn yard-btn-ghost yard-btn-xl"
+            onClick={() => document.getElementById("my-machines")?.scrollIntoView({ behavior: "smooth" })}
+          >
+            My machines
+          </button>
+        </div>
+      )}
+
+      {driver && machines.length > 0 && (
+        <section id="my-machines" className="space-y-3">
+          <h2 className="display text-3xl">My machines</h2>
+          <input
+            className="yard-input"
+            placeholder="Search your machines"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {visible.map((machine) => (
+            <button
+              key={machine.id}
+              type="button"
+              className="yard-card p-4 w-full text-left"
+              onClick={() => {
+                setSelectedId(machine.id);
+                window.localStorage.setItem(`yc_last_machine:${driver.id}`, machine.id);
+              }}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="display text-3xl">{machine.id}</div>
+                <ClassBadge value={machine.vehicle_class} />
+              </div>
+              <div className="font-bold">{machine.name}</div>
+              <div className="text-sm text-[var(--ink-soft)]">
+                {machine.checked_today ? "Checked today" : "Not checked today"}
+                {machine.service_prediction ? ` · ${machine.service_prediction.pill}` : ""}
+              </div>
+            </button>
+          ))}
         </section>
       )}
 
       {driver && <DriverTicketsWallet driver={driver} />}
+
+      {scanOpen && driver && (
+        <QrScanner
+          assignedIds={driver.assigned_machine_ids}
+          onClose={() => setScanOpen(false)}
+          onMachine={(machineId) => {
+            setSelectedId(machineId);
+            window.localStorage.setItem(`yc_last_machine:${driver.id}`, machineId);
+            setScanOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

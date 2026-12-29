@@ -1,6 +1,8 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { FleetComplianceBoard } from "@/components/FleetComplianceBoard";
 import { QrStickerModal } from "@/components/QrStickerModal";
 import { api } from "@/lib/api";
@@ -36,6 +38,16 @@ const emptyForm = {
 };
 
 export default function FleetPage() {
+  return (
+    <Suspense fallback={<p>Loading fleet…</p>}>
+      <FleetPageInner />
+    </Suspense>
+  );
+}
+
+function FleetPageInner() {
+  const searchParams = useSearchParams();
+  const filter = searchParams.get("filter") || "";
   const [machines, setMachines] = useState<Machine[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [error, setError] = useState("");
@@ -142,8 +154,38 @@ export default function FleetPage() {
         </button>
       </div>
       {error && <p className="font-bold text-[var(--red)]">{error}</p>}
+      {filter && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-bold">
+            Filter:{" "}
+            {filter === "noncompliant"
+              ? "Needs attention"
+              : filter === "loler"
+                ? "LOLER overdue or due soon"
+                : filter === "stopped"
+                  ? "Stopped machines"
+                  : filter}
+          </p>
+          <Link href="/fleet" className="yard-btn yard-btn-ghost">
+            Clear filter
+          </Link>
+        </div>
+      )}
       <FleetComplianceBoard
-        machines={machines}
+        machines={machines.filter((machine) => {
+          if (filter === "stopped") return machine.status === "Stopped";
+          if (filter === "loler") {
+            if (machine.vehicle_class !== "Plant" || !machine.loler_due_date) return false;
+            const days = Math.round(
+              (new Date(`${machine.loler_due_date}T00:00:00`).getTime() - Date.now()) / 86400000,
+            );
+            return days <= 30;
+          }
+          if (filter === "noncompliant") {
+            return machine.status === "Stopped" || Boolean(machine.service_prediction && machine.service_prediction.status !== "OK");
+          }
+          return true;
+        })}
         drivers={drivers}
         heading="Machines on the yard"
         onMachineUpdated={(machine) =>

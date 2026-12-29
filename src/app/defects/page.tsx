@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { PhotoLightbox, PhotoThumb } from "@/components/PhotoLightbox";
 import { StatusBadge } from "@/components/StatusBadge";
 import { api } from "@/lib/api";
@@ -8,7 +10,17 @@ import { formatDateTime, gbp } from "@/lib/format";
 import type { Defect } from "@/lib/types";
 
 export default function DefectsPage() {
-  const [tab, setTab] = useState<"red" | "orange">("red");
+  return (
+    <Suspense fallback={<p>Loading defects…</p>}>
+      <DefectsPageInner />
+    </Suspense>
+  );
+}
+
+function DefectsPageInner() {
+  const searchParams = useSearchParams();
+  const requested = searchParams.get("tab");
+  const [tab, setTab] = useState<"red" | "orange">(requested === "orange" ? "orange" : "red");
   const [defects, setDefects] = useState<Defect[]>([]);
   const [error, setError] = useState("");
   const [lightbox, setLightbox] = useState<string | null>(null);
@@ -50,6 +62,11 @@ export default function DefectsPage() {
         </p>
         <h1 className="display text-4xl">Defects & watchlist</h1>
       </div>
+      {requested && (
+        <Link href="/defects" className="yard-btn yard-btn-ghost">
+          Clear filter
+        </Link>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"

@@ -1,5 +1,5 @@
 import { driverAssignedTo, requireOffice, requireSession } from "@/lib/auth-guard";
-import { deleteMachine, getMachine, updateMachine } from "@/lib/db";
+import { deleteMachine, getMachine, updateMachine, withLatestChecks } from "@/lib/db";
 import { jsonError, jsonOk } from "@/lib/http";
 import {
   MACHINE_CATEGORIES,
@@ -28,6 +28,9 @@ export async function GET(
   }
   const machine = getMachine(machineId);
   if (!machine) return jsonError("Machine not found", 404);
+  if (auth.user.role === "office") {
+    return jsonOk({ machine: withLatestChecks([machine])[0] });
+  }
   return jsonOk({ machine });
 }
 

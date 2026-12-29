@@ -25,15 +25,16 @@ export default function DashboardPage() {
   if (!stats) return <p>Loading yard dashboard…</p>;
 
   const cards = [
-    { label: "Fleet compliance", value: `${stats.compliance_pct}%` },
-    { label: "Open red defects", value: String(stats.open_red_defects) },
-    { label: "Orange watchlist", value: String(stats.orange_watchlist) },
+    { label: "Fleet compliance", value: `${stats.compliance_pct}%`, href: "/fleet?filter=noncompliant" },
+    { label: "Open red defects", value: String(stats.open_red_defects), href: "/defects?tab=red" },
+    { label: "Orange watchlist", value: String(stats.orange_watchlist), href: "/defects?tab=orange" },
     {
       label: "LOLER overdue / due soon",
       value: `${stats.loler_overdue} / ${stats.loler_due_soon}`,
+      href: "/fleet?filter=loler",
     },
-    { label: "Monthly maintenance", value: gbp(stats.monthly_maintenance_spend) },
-    { label: "Machines stopped", value: String(stats.stopped_count) },
+    { label: "Monthly maintenance", value: gbp(stats.monthly_maintenance_spend), href: "/costing" },
+    { label: "Machines stopped", value: String(stats.stopped_count), href: "/fleet?filter=stopped" },
   ];
 
   return (
@@ -57,12 +58,12 @@ export default function DashboardPage() {
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
         {cards.map((card) => (
-          <div key={card.label} className="yard-card p-4">
+          <Link key={card.label} href={card.href} className="yard-card p-4 block">
             <div className="text-xs font-bold uppercase tracking-wide text-[var(--ink-soft)]">
               {card.label}
             </div>
             <div className="display text-4xl mt-1">{card.value}</div>
-          </div>
+          </Link>
         ))}
       </div>
 

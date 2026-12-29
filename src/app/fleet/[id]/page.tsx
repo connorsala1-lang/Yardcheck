@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { CheckPdfButton } from "@/components/CheckPdf";
 import { QrStickerModal } from "@/components/QrStickerModal";
 import { ClassBadge } from "@/components/ClassBadge";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -103,6 +104,7 @@ export default function FleetDetailPage() {
           <Link href={`/check/${machine.id}`} className="yard-btn yard-btn-primary">
             Open check sheet
           </Link>
+          <CheckPdfButton check={machine.latest_check} />
           <button
             type="button"
             className="yard-btn yard-btn-dark"

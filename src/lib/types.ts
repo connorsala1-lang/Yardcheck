@@ -64,9 +64,17 @@ export interface Machine {
   next_service_reading?: number | null;
   usage_unit?: "miles" | "hours" | null;
   service_prediction?: ServicePrediction | null;
+  latest_check?: LatestCheckSummary | null;
   status: MachineStatus;
   created_at: string;
   updated_at: string;
+}
+
+export interface LatestCheckSummary {
+  id: string;
+  date_time: string;
+  operator_name: string;
+  overall_status: OverallStatus;
 }
 
 export type UsageUnit = "miles" | "hours";

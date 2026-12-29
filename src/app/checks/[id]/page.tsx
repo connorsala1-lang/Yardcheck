@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { CheckPdfActions, CheckPdfButton } from "@/components/CheckPdf";
 import { PhotoLightbox, PhotoThumb } from "@/components/PhotoLightbox";
 import { ClassBadge } from "@/components/ClassBadge";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -35,6 +36,15 @@ export default function CheckDetailPage() {
           Operator Mode
         </Link>
       </div>
+      <CheckPdfButton
+        check={{
+          id: check.id,
+          date_time: check.date_time,
+          operator_name: check.operator_name,
+          overall_status: check.overall_status,
+        }}
+      />
+      <CheckPdfActions check={check} />
       <div className="yard-card p-5">
         <p className="text-sm font-bold uppercase tracking-wide text-[var(--ink-soft)]">
           Submitted tick sheet

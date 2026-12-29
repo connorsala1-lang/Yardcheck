@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { LockedCheckSheet } from "@/components/LockedCheckSheet";
-import { PhotoLightbox, PhotoThumb } from "@/components/PhotoLightbox";
+import { PhotoLightbox } from "@/components/PhotoLightbox";
+import { CameraButton } from "@/components/CameraButton";
 import { ClassBadge } from "@/components/ClassBadge";
 import { api, uploadPhoto } from "@/lib/api";
 import { meterLabel, meterReading } from "@/lib/format";
@@ -637,22 +638,14 @@ export function CheckSheet({
                           placeholder="What should the fitter watch at next service?"
                         />
                       </label>
-                      <label className="block text-sm font-bold">
-                        Optional photo
-                        <input
-                          className="mt-1 block w-full"
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          onChange={(event) =>
-                            onPhoto(item.item_order, event.target.files?.[0])
-                          }
-                        />
-                      </label>
-                      {draft.photo_busy && <p className="text-sm">Uploading photo…</p>}
-                      {draft.photo_url && (
-                        <PhotoThumb src={draft.photo_url} onOpen={setLightbox} />
-                      )}
+                      <CameraButton
+                        label="Take photo"
+                        previewUrl={draft.photo_url}
+                        busy={draft.photo_busy}
+                        onPhoto={(file) => onPhoto(item.item_order, file)}
+                        onClear={() => updateDraft(item.item_order, { photo_url: "", photo_id: undefined })}
+                        onOpen={setLightbox}
+                      />
                     </div>
                   )}
 
@@ -701,22 +694,14 @@ export function CheckSheet({
                           placeholder="What is wrong, and where on the machine?"
                         />
                       </label>
-                      <label className="block text-sm font-bold">
-                        Take / upload photo
-                        <input
-                          className="mt-1 block w-full"
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          onChange={(event) =>
-                            onPhoto(item.item_order, event.target.files?.[0])
-                          }
-                        />
-                      </label>
-                      {draft.photo_busy && <p className="text-sm">Uploading photo…</p>}
-                      {draft.photo_url && (
-                        <PhotoThumb src={draft.photo_url} onOpen={setLightbox} />
-                      )}
+                      <CameraButton
+                        label="Take photo"
+                        previewUrl={draft.photo_url}
+                        busy={draft.photo_busy}
+                        onPhoto={(file) => onPhoto(item.item_order, file)}
+                        onClear={() => updateDraft(item.item_order, { photo_url: "", photo_id: undefined })}
+                        onOpen={setLightbox}
+                      />
                     </div>
                   )}
                 </article>
