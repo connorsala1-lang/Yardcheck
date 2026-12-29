@@ -1,0 +1,219 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { CheckPdfButton } from "@/components/CheckPdf";
+import { QrStickerModal } from "@/components/QrStickerModal";
+import { StatusBadge } from "@/components/StatusBadge";
+import { api } from "@/lib/api";
+import { formatDate, formatDateTime, meterReading } from "@/lib/format";
+import { suggestServiceInterval } from "@/lib/service-prediction";
+import type { Defect, Driver, Machine, PrestartCheck } from "@/lib/types";
+
+type DrawerData = {
+  machine: Machine;
+  defects: Defect[];
+  checks: PrestartCheck[];
+  drivers: Driver[];
+};
+
+export function MachineDrawer({
+  machineId,
+  onClose,
+  onChanged,
+}: {
+  machineId: string;
+  onClose: () => void;
+  onChanged?: () => void;
+}) {
+  const [data, setData] = useState<DrawerData | null>(null);
+  const [error, setError] = useState("");
+  const [qrOpen, setQrOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [dates, setDates] = useState({
+    current_reading: "",
+    service_interval_units: "",
+    next_service_reading: "",
+    service_due_date: "",
+    mot_due_date: "",
+    pmi_6wk_due_date: "",
+    loler_due_date: "",
+    puwer_due_date: "",
+  });
+
+  async function load() {
+    const payload = await api<DrawerData>(`/api/office/machines/${encodeURIComponent(machineId)}`);
+    setData(payload);
+    const machine = payload.machine;
+    setDates({
+      current_reading: String(machine.current_reading ?? ""),
+      service_interval_units: String(machine.service_interval_units ?? ""),
+      next_service_reading: String(machine.next_service_reading ?? ""),
+      service_due_date: machine.service_due_date ?? "",
+      mot_due_date: machine.mot_due_date ?? "",
+      pmi_6wk_due_date: machine.pmi_6wk_due_date ?? machine.pmi_due_date ?? "",
+      loler_due_date: machine.loler_due_date ?? "",
+      puwer_due_date: machine.puwer_due_date ?? "",
+    });
+  }
+
+  useEffect(() => {
+    load().catch((err: Error) => setError(err.message));
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // Reload when the open machine changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [machineId]);
+
+  async function saveDates() {
+    setError("");
+    try {
+      await api(`/api/machines/${encodeURIComponent(machineId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          current_reading: dates.current_reading ? Number(dates.current_reading) : null,
+          service_interval_units: dates.service_interval_units ? Number(dates.service_interval_units) : null,
+          next_service_reading: dates.next_service_reading ? Number(dates.next_service_reading) : null,
+          service_due_date: dates.service_due_date || null,
+          mot_due_date: dates.mot_due_date || null,
+          pmi_6wk_due_date: dates.pmi_6wk_due_date || null,
+          loler_due_date: dates.loler_due_date || null,
+          puwer_due_date: dates.puwer_due_date || null,
+        }),
+      });
+      await load();
+      onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save dates");
+    }
+  }
+
+  async function markServiced() {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await api(`/api/machines/${encodeURIComponent(machineId)}/mark-serviced`, { method: "POST" });
+      await load();
+      onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not mark serviced");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function resolve(defect: Defect) {
+    await api(`/api/defects/${defect.id}`, { method: "PATCH", body: JSON.stringify({}) });
+    await load();
+    onChanged?.();
+  }
+
+  const machine = data?.machine;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/50 flex justify-end" onClick={onClose}>
+      <aside
+        className="h-full w-full max-w-xl overflow-y-auto bg-[var(--paper)] p-4 space-y-4"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="display text-4xl">{machineId}</h2>
+          <button type="button" className="yard-btn yard-btn-ghost" onClick={onClose}>Close</button>
+        </div>
+        {error && <p className="font-bold text-[var(--red)]">{error}</p>}
+        {!machine && <p>Loading machine…</p>}
+        {machine && data && (
+          <>
+            <div className="flex items-center gap-2">
+              <StatusBadge value={machine.status} />
+              <span>{machine.name}</span>
+            </div>
+            <p>{meterReading(machine.vehicle_class, machine.current_reading, machine.current_reading)}</p>
+            <CheckPdfButton check={machine.latest_check} />
+            <section className="space-y-2">
+              <h3 className="font-bold">Open defects</h3>
+              {data.defects.length === 0 && <p>No open defects.</p>}
+              {data.defects.map((defect) => (
+                <div key={defect.id} className="yard-card p-3 space-y-2">
+                  <p>{defect.description}</p>
+                  <button type="button" className="yard-btn yard-btn-dark" onClick={() => resolve(defect)}>
+                    Mark Resolved
+                  </button>
+                </div>
+              ))}
+            </section>
+            <section className="yard-card p-3 space-y-2">
+              <h3 className="font-bold">Dates and service</h3>
+              {(
+                [
+                  ["current_reading", "Current reading"],
+                  ["service_interval_units", "Service interval"],
+                  ["next_service_reading", "Next service reading"],
+                  ["service_due_date", "Service due"],
+                  ["mot_due_date", "MOT"],
+                  ["pmi_6wk_due_date", "6-weekly PMI"],
+                  ["loler_due_date", "LOLER"],
+                  ["puwer_due_date", "PUWER"],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="block text-sm font-bold">
+                  {label}
+                  <input
+                    className="yard-input mt-1"
+                    type={key.endsWith("date") ? "date" : "text"}
+                    value={dates[key]}
+                    onChange={(event) => setDates((current) => ({ ...current, [key]: event.target.value }))}
+                  />
+                </label>
+              ))}
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="yard-btn yard-btn-primary" onClick={saveDates}>Save dates</button>
+                <button
+                  type="button"
+                  className="yard-btn yard-btn-ghost"
+                  onClick={() => {
+                    const suggestion = suggestServiceInterval(machine.make_model, machine.category);
+                    setDates((current) => ({ ...current, service_interval_units: String(suggestion.interval_units) }));
+                  }}
+                >
+                  Suggest for model
+                </button>
+                <button type="button" className="yard-btn yard-btn-dark" disabled={saving} onClick={markServiced}>
+                  Mark serviced
+                </button>
+              </div>
+            </section>
+            <section className="space-y-2">
+              <h3 className="font-bold">Recent checks</h3>
+              {data.checks.map((check) => (
+                <div key={check.id} className="flex items-center justify-between gap-2">
+                  <Link href={`/checks/${check.id}`}>{check.id} · {formatDateTime(check.date_time)}</Link>
+                  <CheckPdfButton
+                    compact
+                    check={{
+                      id: check.id,
+                      date_time: check.date_time,
+                      operator_name: check.operator_name,
+                      overall_status: check.overall_status,
+                    }}
+                  />
+                </div>
+              ))}
+            </section>
+            <p>Assigned drivers: {data.drivers.map((driver) => driver.name).join(", ") || "none"}</p>
+            <div className="flex flex-wrap gap-2">
+              <Link href={`/check/${machine.id}`} className="yard-btn yard-btn-primary">Start check</Link>
+              <Link href={`/fleet/${machine.id}`} className="yard-btn yard-btn-ghost">Full page</Link>
+              <button type="button" className="yard-btn yard-btn-dark" onClick={() => setQrOpen(true)}>Print QR sticker</button>
+            </div>
+            <p className="text-sm">Next dates: LOLER {formatDate(machine.loler_due_date)} · service {formatDate(machine.service_due_date)}</p>
+          </>
+        )}
+        {qrOpen && machine && <QrStickerModal machine={machine} onClose={() => setQrOpen(false)} />}
+      </aside>
+    </div>
+  );
+}

@@ -100,7 +100,7 @@ export default function TodayPage() {
         {actions.map((action) => (
           <Link
             key={action.id}
-            href={action.title.includes("worth a look") ? "/checks?flag=worth_a_look" : `/fleet/${action.machine_id}`}
+            href={action.title.includes("worth a look") ? "/checks?flag=worth_a_look" : `/fleet?machine=${encodeURIComponent(action.machine_id)}`}
             className="block rounded-xl bg-[#f7f1e4] p-3"
           >
             <div className="font-bold">{action.title}</div>
@@ -119,7 +119,7 @@ export default function TodayPage() {
         <div className="grid gap-3 md:grid-cols-2">
           {tiles.map((tile) => (
             <article key={tile.id} className="yard-card p-4 space-y-2">
-              <Link href={`/fleet/${tile.id}`} className="block">
+              <Link href={`/fleet?machine=${encodeURIComponent(tile.id)}`} className="block">
                 <div className="display text-3xl">{tile.id}</div>
                 <div className="font-bold">{tile.name}</div>
                 <div>

@@ -2,8 +2,9 @@
 
 import { FormEvent, Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { FleetComplianceBoard } from "@/components/FleetComplianceBoard";
+import { MachineDrawer } from "@/components/MachineDrawer";
 import { QrStickerModal } from "@/components/QrStickerModal";
 import { api } from "@/lib/api";
 import {
@@ -46,8 +47,11 @@ export default function FleetPage() {
 }
 
 function FleetPageInner() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const filter = searchParams.get("filter") || "";
+  const view = searchParams.get("view") || "all";
+  const openMachine = searchParams.get("machine") || "";
   const [machines, setMachines] = useState<Machine[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [error, setError] = useState("");
@@ -153,6 +157,10 @@ function FleetPageInner() {
           Add machine
         </button>
       </div>
+      <div className="flex flex-wrap gap-2">
+        <Link href="/fleet" className={`yard-btn ${view === "due" ? "yard-btn-ghost" : "yard-btn-dark"}`}>All machines</Link>
+        <Link href="/fleet?view=due" className={`yard-btn ${view === "due" ? "yard-btn-dark" : "yard-btn-ghost"}`}>Coming due</Link>
+      </div>
       {error && <p className="font-bold text-[var(--red)]">{error}</p>}
       {filter && (
         <div className="flex flex-wrap items-center gap-2">
@@ -180,6 +188,15 @@ function FleetPageInner() {
               (new Date(`${machine.loler_due_date}T00:00:00`).getTime() - Date.now()) / 86400000,
             );
             return days <= 30;
+          }
+          if (view === "due" && machine.service_prediction?.status === "OK" && machine.status !== "Stopped") {
+            const dueSoon = [machine.loler_due_date, machine.mot_due_date, machine.service_due_date, machine.puwer_due_date]
+              .filter(Boolean)
+              .some((date) => {
+                const days = Math.round((new Date(`${date}T00:00:00`).getTime() - Date.now()) / 86400000);
+                return days <= 30;
+              });
+            if (!dueSoon) return false;
           }
           if (filter === "noncompliant") {
             return machine.status === "Stopped" || Boolean(machine.service_prediction && machine.service_prediction.status !== "OK");
@@ -391,6 +408,15 @@ function FleetPageInner() {
         </div>
       )}
       {qrMachine && <QrStickerModal machine={qrMachine} onClose={() => setQrMachine(null)} />}
+      {openMachine && (
+        <MachineDrawer
+          machineId={openMachine}
+          onClose={() => {
+            router.replace(view === "due" ? "/fleet?view=due" : "/fleet");
+          }}
+          onChanged={() => load().catch(() => undefined)}
+        />
+      )}
     </div>
   );
 }

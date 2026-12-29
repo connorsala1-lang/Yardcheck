@@ -510,6 +510,14 @@ function ensurePhase2Schema(db: SqliteDb) {
     );
     CREATE INDEX IF NOT EXISTS idx_defects_machine_status ON defects(machine_id, status);
     CREATE INDEX IF NOT EXISTS idx_checks_driver_time ON prestart_checks(driver_id, date_time);
+    CREATE TABLE IF NOT EXISTS service_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      machine_id TEXT NOT NULL REFERENCES machines(id),
+      actor_id TEXT NOT NULL,
+      actor_name TEXT NOT NULL,
+      reading REAL,
+      created_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS check_review_audit (
       check_id TEXT PRIMARY KEY REFERENCES prestart_checks(id),
       reviewed_by TEXT NOT NULL,
@@ -1334,6 +1342,20 @@ export function updateMachine(
     });
   }
   return getMachine(id);
+}
+
+export function recordServiceEvent(input: {
+  machineId: string;
+  actorId: string;
+  actorName: string;
+  reading: number | null;
+}): void {
+  getDb()
+    .prepare(
+      `INSERT INTO service_events (machine_id, actor_id, actor_name, reading, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(input.machineId, input.actorId, input.actorName, input.reading, nowIso());
 }
 
 export function markMachineServiced(id: string): Machine | null {
