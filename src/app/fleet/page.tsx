@@ -59,6 +59,7 @@ function FleetPageInner() {
   const [editing, setEditing] = useState<Machine | null>(null);
   const [open, setOpen] = useState(false);
   const [qrMachine, setQrMachine] = useState<Machine | null>(null);
+  const [lookupNote, setLookupNote] = useState("");
 
   async function load() {
     const [machineData, driverData] = await Promise.all([
@@ -116,17 +117,16 @@ function FleetPageInner() {
       registration: form.registration || null,
     };
     try {
-      if (editing) {
-        await api(`/api/machines/${editing.id}`, {
-          method: "PATCH",
-          body: JSON.stringify(payload),
-        });
-      } else {
-        await api("/api/machines", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-      }
+      const saved = editing
+        ? await api<{ lookup?: { message?: string } | null }>(`/api/machines/${editing.id}`, {
+            method: "PATCH",
+            body: JSON.stringify(payload),
+          })
+        : await api<{ lookup?: { message?: string } | null }>("/api/machines", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+      setLookupNote(saved.lookup?.message || "");
       setOpen(false);
       setEditing(null);
       setForm(emptyForm);
@@ -178,6 +178,7 @@ function FleetPageInner() {
         <Link href="/fleet?view=due" className={`yard-btn ${view === "due" ? "yard-btn-dark" : "yard-btn-ghost"}`}>Coming due</Link>
       </div>
       {error && <p className="font-bold text-[var(--red)]">{error}</p>}
+      {lookupNote && <p className="font-bold text-[var(--green)]">{lookupNote}</p>}
       {filter && (
         <div className="flex flex-wrap items-center gap-2">
           <p className="font-bold">
@@ -206,7 +207,7 @@ function FleetPageInner() {
             return days <= 30;
           }
           if (view === "due" && machine.service_prediction?.status === "OK" && machine.status !== "Stopped") {
-            const dueSoon = [machine.loler_due_date, machine.mot_due_date, machine.service_due_date, machine.puwer_due_date]
+            const dueSoon = [machine.loler_due_date, machine.mot_due_date, machine.tax_due_date, machine.service_due_date, machine.puwer_due_date]
               .filter(Boolean)
               .some((date) => {
                 const days = Math.round((new Date(`${date}T00:00:00`).getTime() - Date.now()) / 86400000);

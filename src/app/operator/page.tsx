@@ -136,6 +136,17 @@ export default function OperatorPage() {
   }, [machines, query]);
 
   const openDefects = home?.defects.filter((defect) => defect.machine_id === selected?.id) ?? [];
+  const [compliance, setCompliance] = useState<{ mot: string; tax: string } | null>(null);
+
+  useEffect(() => {
+    if (!selected || (selected.vehicle_class !== "Van" && selected.vehicle_class !== "Lorry")) {
+      setCompliance(null);
+      return;
+    }
+    api<{ mot: string; tax: string }>(`/api/machines/${encodeURIComponent(selected.id)}/compliance`)
+      .then(setCompliance)
+      .catch(() => setCompliance({ mot: "unknown", tax: "unknown" }));
+  }, [selected]);
 
   return (
     <div className="space-y-4">
@@ -167,6 +178,40 @@ export default function OperatorPage() {
           <p>
             {meterReading(selected.vehicle_class, currentReading(selected), currentReading(selected))}
           </p>
+          {selected && (selected.vehicle_class === "Van" || selected.vehicle_class === "Lorry") && !selected.registration && (
+            <label className="block font-bold">
+              Confirm registration
+              <input
+                className="yard-input mt-1"
+                defaultValue=""
+                onBlur={(event) => {
+                  const registration = event.target.value;
+                  if (!registration.trim()) return;
+                  api(`/api/machines/${encodeURIComponent(selected.id)}/compliance`, {
+                    method: "POST",
+                    body: JSON.stringify({ registration }),
+                  }).catch(() => undefined);
+                }}
+              />
+            </label>
+          )}
+          {compliance && (
+            <div className="grid grid-cols-2 gap-3">
+              <p className={`rounded-xl p-3 text-xl font-extrabold ${compliance.mot === "tick" ? "bg-[var(--green-bg)] text-[var(--green)]" : "bg-[var(--red-bg)] text-[var(--red)]"}`}>
+                MOT&apos;d {compliance.mot === "tick" ? "✓" : compliance.mot === "cross" ? "✗" : "—"}
+              </p>
+              <p className={`rounded-xl p-3 text-xl font-extrabold ${compliance.tax === "tick" ? "bg-[var(--green-bg)] text-[var(--green)]" : "bg-[var(--red-bg)] text-[var(--red)]"}`}>
+                Taxed {compliance.tax === "tick" ? "✓" : compliance.tax === "cross" ? "✗" : "—"}
+              </p>
+              {(compliance.mot !== "tick" || compliance.tax !== "tick") && (
+                <p className="col-span-2 font-bold">
+                  {compliance.mot === "unknown" || compliance.tax === "unknown"
+                    ? "Not checked - office to confirm"
+                    : "Tell the office before driving"}
+                </p>
+              )}
+            </div>
+          )}
           {selected.status === "Stopped" && (
             <p className="rounded-xl bg-[var(--red-bg)] p-3 text-lg font-extrabold text-[var(--red)]">
               DO NOT USE

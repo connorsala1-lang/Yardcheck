@@ -17,6 +17,110 @@ type DrawerData = {
   drivers: Driver[];
 };
 
+function VehicleCompliancePanel({
+  machineId,
+  registration,
+  onChanged,
+}: {
+  machineId: string;
+  registration: string | null;
+  onChanged?: () => void;
+}) {
+  const [reg, setReg] = useState(registration ?? "");
+  const [note, setNote] = useState("");
+  const [motDue, setMotDue] = useState("");
+  const [taxDue, setTaxDue] = useState("");
+  const [detail, setDetail] = useState<{
+    check: { mot_due: string | null; tax_due: string | null; mot_status: string | null; tax_status: string | null; make: string | null; colour: string | null; fuel: string | null } | null;
+    mot_history: Array<{ date?: string; miles?: number }>;
+  } | null>(null);
+
+  async function load() {
+    const data = await api<NonNullable<typeof detail>>(`/api/machines/${encodeURIComponent(machineId)}/compliance`);
+    setDetail(data);
+    setMotDue(data.check?.mot_due ?? "");
+    setTaxDue(data.check?.tax_due ?? "");
+  }
+
+  useEffect(() => {
+    setReg(registration ?? "");
+    load().catch(() => undefined);
+    // Reload when the drawer machine changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [machineId, registration]);
+
+  async function lookup() {
+    const data = await api<{ message?: string; found?: boolean }>(
+      `/api/machines/${encodeURIComponent(machineId)}/compliance`,
+      { method: "POST", body: JSON.stringify({ registration: reg }) },
+    );
+    setNote(data.message || "");
+    await load();
+    onChanged?.();
+  }
+
+  return (
+    <div className="space-y-2">
+      <label className="block text-sm font-bold">
+        Registration
+        <input
+          className="yard-input mt-1"
+          value={reg}
+          onChange={(event) => setReg(event.target.value)}
+          onBlur={() => {
+            if (reg.trim() && reg.replace(/\s+/g, "").toUpperCase() !== (registration ?? "").replace(/\s+/g, "").toUpperCase()) {
+              lookup().catch(() => undefined);
+            }
+          }}
+        />
+      </label>
+      <button type="button" className="yard-btn yard-btn-dark" onClick={() => lookup().catch(() => undefined)}>
+        Look up registration
+      </button>
+      {note && <p className="font-bold">{note}</p>}
+      {!detail?.check && <p>MOT and tax: Not checked - office to confirm</p>}
+      {detail?.check && (
+        <>
+          <p>
+            {detail.check.make || "Make unknown"}
+            {detail.check.colour ? ` · ${detail.check.colour}` : ""}
+            {detail.check.fuel ? ` · ${detail.check.fuel}` : ""}
+          </p>
+          <p>MOT {detail.check.mot_status || "unknown"} · due {detail.check.mot_due || "not set"}</p>
+          <p>Tax {detail.check.tax_status || "unknown"} · due {detail.check.tax_due || "not set"}</p>
+          {detail.mot_history?.length ? (
+            <p>MOT mileage: {detail.mot_history.map((row) => `${row.date || ""} ${row.miles ?? ""}`).join(", ")}</p>
+          ) : null}
+        </>
+      )}
+      {(!detail?.check || detail.check.mot_status == null) && (
+        <div className="grid gap-2">
+          <label className="block text-sm font-bold">
+            MOT due
+            <input className="yard-input mt-1" type="date" value={motDue} onChange={(event) => setMotDue(event.target.value)} />
+          </label>
+          <label className="block text-sm font-bold">
+            Tax due
+            <input className="yard-input mt-1" type="date" value={taxDue} onChange={(event) => setTaxDue(event.target.value)} />
+          </label>
+          <button
+            type="button"
+            className="yard-btn yard-btn-ghost"
+            onClick={() =>
+              api(`/api/machines/${encodeURIComponent(machineId)}/compliance`, {
+                method: "POST",
+                body: JSON.stringify({ mot_due: motDue, tax_due: taxDue }),
+              }).then(() => load())
+            }
+          >
+            Save MOT and tax dates
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function MachineDrawer({
   machineId,
   onClose,
@@ -139,6 +243,9 @@ export function MachineDrawer({
               <span>{machine.name}</span>
             </div>
             <p>{meterReading(machine.vehicle_class, machine.current_reading, machine.current_reading)}</p>
+            {(machine.vehicle_class === "Van" || machine.vehicle_class === "Lorry") && (
+              <VehicleCompliancePanel machineId={machine.id} registration={machine.registration} onChanged={onChanged} />
+            )}
             <CheckPdfButton check={machine.latest_check} />
             {(machine.setup_status === "operator_confirmed" || machine.setup_status === "guessed" || machine.setup_status === "unset") && (
               <button

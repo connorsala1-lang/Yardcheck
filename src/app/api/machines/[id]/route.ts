@@ -51,6 +51,7 @@ export async function PATCH(
     return jsonError("Choose a valid machine category");
   }
   const category = body.category as MachineCategory | undefined;
+  const before = getMachine(machineId);
   const machine = updateMachine(machineId, {
     name: body.name != null ? String(body.name).trim() : undefined,
     vehicle_class:
@@ -144,7 +145,13 @@ export async function PATCH(
         ? undefined
         : ((body.status === "Stopped" ? "Stopped" : "In service") as MachineStatus),
   });
-  return jsonOk({ machine });
+  let lookup = null;
+  if (machine?.registration && machine.registration !== before?.registration) {
+    const { applyRegistrationLookup } = await import("@/lib/registration-lookup");
+    lookup = await applyRegistrationLookup(machineId, machine.registration).catch(() => null);
+  }
+  const { getMachine: reloadMachine } = await import("@/lib/db");
+  return jsonOk({ machine: reloadMachine(machineId) ?? machine, lookup });
 }
 
 export async function DELETE(

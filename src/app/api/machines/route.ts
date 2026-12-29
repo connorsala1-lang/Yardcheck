@@ -76,7 +76,13 @@ export async function POST(request: Request) {
       const { updateMachine } = await import("@/lib/db");
       return jsonOk({ machine: updateMachine(machine.id, { setup_status: "unset", make_model: "" }) }, 201);
     }
-    return jsonOk({ machine }, 201);
+    let lookup = null;
+    if (machine.registration) {
+      const { applyRegistrationLookup } = await import("@/lib/registration-lookup");
+      lookup = await applyRegistrationLookup(machine.id, machine.registration).catch(() => null);
+    }
+    const { getMachine } = await import("@/lib/db");
+    return jsonOk({ machine: getMachine(machine.id) ?? machine, lookup }, 201);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not add machine";
     return jsonError(message.includes("UNIQUE") ? "That machine ID already exists" : message);

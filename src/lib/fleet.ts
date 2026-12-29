@@ -19,7 +19,7 @@ export const CUSTOM_CATEGORY_SCOPES: { value: string; label: string }[] = [
   { value: "van", label: "All Vans" },
 ];
 
-export type DueKind = "MOT" | "SERVICE" | "PMI" | "LOLER" | "PUWER";
+export type DueKind = "MOT" | "TAX" | "SERVICE" | "PMI" | "LOLER" | "PUWER";
 
 export type DueEntry = {
   kind: DueKind;
@@ -64,11 +64,13 @@ export function applicableDueDates(machine: Machine): { kind: DueKind; date: str
   if (machine.vehicle_class === "Van") {
     rows.push(
       { kind: "MOT", date: machine.mot_due_date },
+      { kind: "TAX", date: machine.tax_due_date ?? null },
       { kind: "SERVICE", date: machine.service_due_date },
     );
   } else if (machine.vehicle_class === "Lorry") {
     rows.push(
       { kind: "MOT", date: machine.mot_due_date },
+      { kind: "TAX", date: machine.tax_due_date ?? null },
       { kind: "SERVICE", date: machine.service_due_date },
       { kind: "PMI", date: pmiDate(machine) },
     );

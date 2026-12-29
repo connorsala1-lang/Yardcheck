@@ -67,6 +67,7 @@ export interface Machine {
   latest_check?: LatestCheckSummary | null;
   setup_status?: "unset" | "guessed" | "operator_confirmed" | "confirmed";
   setup_guess?: string | null;
+  tax_due_date?: string | null;
   status: MachineStatus;
   created_at: string;
   updated_at: string;

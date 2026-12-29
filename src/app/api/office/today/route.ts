@@ -210,6 +210,22 @@ export async function GET() {
   }
 
   for (const machine of machines) {
+    if (machine.vehicle_class === "Van" || machine.vehicle_class === "Lorry") {
+      for (const [kind, due] of [["MOT", machine.mot_due_date], ["Tax", machine.tax_due_date]] as const) {
+        if (!due) continue;
+        const days = daysFromToday(due, today);
+        if (days != null && days <= 30) {
+          actions.push({
+            id: `${kind}-${machine.id}`,
+            machine_id: machine.id,
+            title: days < 0 ? `${machine.id} ${kind} expired` : `${machine.id} ${kind} due soon`,
+            detail: `${kind} due ${due}`,
+            rank: days < 0 ? 3 : 9,
+            when: due,
+          });
+        }
+      }
+    }
     if (machine.setup_status === "operator_confirmed" || machine.setup_status === "guessed" || machine.setup_status === "unset") {
       actions.push({
         id: `setup-${machine.id}`,

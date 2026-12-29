@@ -112,6 +112,7 @@ function mapMachine(row: Record<string, unknown>): Machine {
     status: row.status as Machine["status"],
     setup_status: (row.setup_status as Machine["setup_status"]) || "confirmed",
     setup_guess: (row.setup_guess as string | null) ?? null,
+    tax_due_date: (row.tax_due_date as string | null) ?? null,
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
   };
@@ -564,7 +565,22 @@ function ensurePhase2Schema(db: SqliteDb) {
   ).run();
   addColumn(db, "machines", "setup_status", "TEXT NOT NULL DEFAULT 'confirmed'");
   addColumn(db, "machines", "setup_guess", "TEXT");
+  addColumn(db, "machines", "tax_due_date", "TEXT");
   db.exec(`
+    CREATE TABLE IF NOT EXISTS vehicle_compliance (
+      machine_id TEXT PRIMARY KEY REFERENCES machines(id),
+      registration TEXT NOT NULL,
+      make TEXT,
+      colour TEXT,
+      fuel TEXT,
+      tax_status TEXT,
+      tax_due TEXT,
+      mot_status TEXT,
+      mot_due TEXT,
+      mot_history TEXT,
+      checked_at TEXT NOT NULL,
+      source TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS machine_setup_learning (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       machine_id TEXT NOT NULL,
@@ -1314,6 +1330,61 @@ export function listMachines(): Machine[] {
   );
 }
 
+export function saveVehicleCompliance(machineId: string, check: {
+  registration: string;
+  make: string | null;
+  colour: string | null;
+  fuel: string | null;
+  tax_status: string | null;
+  tax_due: string | null;
+  mot_status: string | null;
+  mot_due: string | null;
+  mot_history?: string | null;
+  checked_at: string;
+  source: string;
+}): void {
+  getDb()
+    .prepare(
+      `INSERT INTO vehicle_compliance
+       (machine_id, registration, make, colour, fuel, tax_status, tax_due, mot_status, mot_due, mot_history, checked_at, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(machine_id) DO UPDATE SET
+         registration = excluded.registration,
+         make = excluded.make,
+         colour = excluded.colour,
+         fuel = excluded.fuel,
+         tax_status = excluded.tax_status,
+         tax_due = excluded.tax_due,
+         mot_status = excluded.mot_status,
+         mot_due = excluded.mot_due,
+         mot_history = excluded.mot_history,
+         checked_at = excluded.checked_at,
+         source = excluded.source`,
+    )
+    .run(
+      machineId,
+      check.registration,
+      check.make,
+      check.colour,
+      check.fuel,
+      check.tax_status,
+      check.tax_due,
+      check.mot_status,
+      check.mot_due,
+      check.mot_history ?? null,
+      check.checked_at,
+      check.source,
+    );
+}
+
+export function getVehicleCompliance(machineId: string): Record<string, unknown> | null {
+  return (
+    (getDb().prepare("SELECT * FROM vehicle_compliance WHERE machine_id = ?").get(machineId) as
+      | Record<string, unknown>
+      | undefined) ?? null
+  );
+}
+
 export function recordSetupLearning(input: {
   machineId: string;
   photoUrl?: string | null;
@@ -1446,7 +1517,7 @@ export function updateMachine(
         current_hours = ?, last_service_hours = ?, next_service_hours = ?, current_mileage = ?,
         loler_due_date = ?, puwer_due_date = ?, mot_due_date = ?, service_due_date = ?,
         pmi_due_date = ?, pmi_6wk_due_date = ?, current_reading = ?, service_interval_units = ?,
-        next_service_reading = ?, usage_unit = ?, status = ?, setup_status = ?, setup_guess = ?, updated_at = ?
+        next_service_reading = ?, usage_unit = ?, status = ?, setup_status = ?, setup_guess = ?, tax_due_date = ?, updated_at = ?
       WHERE id = ?`,
     )
     .run(
@@ -1473,6 +1544,7 @@ export function updateMachine(
       next.status,
       next.setup_status ?? "confirmed",
       next.setup_guess ?? null,
+      next.tax_due_date ?? null,
       next.updated_at,
       id,
     );
