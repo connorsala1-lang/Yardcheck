@@ -157,6 +157,9 @@ function mapCheck(row: Record<string, unknown>): PrestartCheck {
       : undefined,
     machine_registration:
       row.machine_registration == null ? null : String(row.machine_registration),
+    duration_seconds: row.duration_seconds == null ? null : Number(row.duration_seconds),
+    review_flags: row.review_flags ? (JSON.parse(String(row.review_flags)) as string[]) : null,
+    reviewed_at: row.reviewed_at ? String(row.reviewed_at) : null,
   };
 }
 
@@ -507,6 +510,11 @@ function ensurePhase2Schema(db: SqliteDb) {
     );
     CREATE INDEX IF NOT EXISTS idx_defects_machine_status ON defects(machine_id, status);
     CREATE INDEX IF NOT EXISTS idx_checks_driver_time ON prestart_checks(driver_id, date_time);
+    CREATE TABLE IF NOT EXISTS check_review_audit (
+      check_id TEXT PRIMARY KEY REFERENCES prestart_checks(id),
+      reviewed_by TEXT NOT NULL,
+      reviewed_at TEXT NOT NULL
+    );
   `);
 }
 
@@ -1686,6 +1694,84 @@ export function listSheetItems(machine: Machine): CheckItemMaster[] {
   return [...master, ...customItems];
 }
 
+export function listChecksFiltered(filters: {
+  machineId?: string;
+  date?: string;
+  result?: string;
+  flag?: string;
+  limit?: number;
+  offset?: number;
+}): { checks: PrestartCheck[]; total: number } {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (filters.machineId) {
+    clauses.push("c.machine_id = ?");
+    params.push(filters.machineId);
+  }
+  if (filters.date) {
+    clauses.push("substr(c.date_time, 1, 10) = ?");
+    params.push(filters.date);
+  }
+  if (filters.result) {
+    clauses.push("c.overall_status = ?");
+    params.push(filters.result);
+  }
+  if (filters.flag === "worth_a_look") {
+    clauses.push("c.review_flags IS NOT NULL AND c.review_flags != '' AND c.review_flags != '[]'");
+    clauses.push("r.check_id IS NULL");
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const total = (
+    getDb()
+      .prepare(
+        `SELECT COUNT(*) AS n FROM prestart_checks c
+         LEFT JOIN check_review_audit r ON r.check_id = c.id
+         ${where}`,
+      )
+      .get(...params) as { n: number }
+  ).n;
+  const limit = filters.limit ?? 50;
+  const offset = filters.offset ?? 0;
+  const rows = getDb()
+    .prepare(
+      `SELECT c.*, m.name AS machine_name, m.category AS machine_category,
+              m.vehicle_class AS machine_vehicle_class,
+              m.make_model AS machine_make_model,
+              m.registration AS machine_registration,
+              r.reviewed_at AS reviewed_at
+       FROM prestart_checks c
+       JOIN machines m ON m.id = c.machine_id
+       LEFT JOIN check_review_audit r ON r.check_id = c.id
+       ${where}
+       ORDER BY c.date_time DESC
+       LIMIT ? OFFSET ?`,
+    )
+    .all(...params, limit, offset) as Record<string, unknown>[];
+  return { checks: rows.map(mapCheck), total };
+}
+
+export function markCheckReviewed(checkId: string, reviewedBy: string): void {
+  getDb()
+    .prepare(
+      `INSERT INTO check_review_audit (check_id, reviewed_by, reviewed_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(check_id) DO UPDATE SET reviewed_by = excluded.reviewed_by, reviewed_at = excluded.reviewed_at`,
+    )
+    .run(checkId, reviewedBy, nowIso());
+}
+
+export function listAllDriverTickets(): Array<DriverTicket & { driver_name?: string }> {
+  const rows = getDb()
+    .prepare(
+      `SELECT t.*, d.name AS driver_name
+       FROM driver_tickets t
+       JOIN drivers d ON d.id = t.driver_id
+       ORDER BY t.expiry_date, t.id`,
+    )
+    .all() as Record<string, unknown>[];
+  return rows.map((row) => ({ ...mapTicket(row), driver_name: String(row.driver_name) }));
+}
+
 export function listChecks(limit = 50): PrestartCheck[] {
   const rows = getDb()
     .prepare(
@@ -1708,9 +1794,11 @@ export function getCheck(id: string): PrestartCheckDetail | null {
       `SELECT c.*, m.name AS machine_name, m.category AS machine_category,
               m.vehicle_class AS machine_vehicle_class,
               m.make_model AS machine_make_model,
-              m.registration AS machine_registration
+              m.registration AS machine_registration,
+              r.reviewed_at AS reviewed_at
        FROM prestart_checks c
        JOIN machines m ON m.id = c.machine_id
+       LEFT JOIN check_review_audit r ON r.check_id = c.id
        WHERE c.id = ?`,
     )
     .get(id) as Record<string, unknown> | undefined;

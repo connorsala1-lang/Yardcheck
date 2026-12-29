@@ -36,6 +36,28 @@ export default function CheckDetailPage() {
           Operator Mode
         </Link>
       </div>
+      {check.review_flags?.length ? (
+        <section className="yard-card p-4 space-y-2">
+          <h2 className="display text-3xl">Worth a look</h2>
+          <p>Active time: {check.duration_seconds ?? "not recorded"} seconds</p>
+          <p>Reason: {check.review_flags.join(", ")}</p>
+          {!check.reviewed_at && (
+            <button
+              type="button"
+              className="yard-btn yard-btn-dark"
+              onClick={() =>
+                api(`/api/office/checks/${encodeURIComponent(check.id)}/review`, { method: "POST" })
+                  .then(() => api<{ check: PrestartCheckDetail }>(`/api/checks/${params.id}`))
+                  .then((data) => setCheck(data.check))
+                  .catch((err: Error) => setError(err.message))
+              }
+            >
+              Mark reviewed
+            </button>
+          )}
+          {check.reviewed_at && <p className="font-bold">Reviewed</p>}
+        </section>
+      ) : null}
       <CheckPdfButton
         check={{
           id: check.id,

@@ -245,6 +245,9 @@ export interface PrestartCheck {
   machine_vehicle_class?: VehicleClass;
   machine_make_model?: string;
   machine_registration?: string | null;
+  duration_seconds?: number | null;
+  review_flags?: string[] | null;
+  reviewed_at?: string | null;
 }
 
 export interface PrestartCheckDetail extends PrestartCheck {

@@ -98,7 +98,11 @@ export default function TodayPage() {
       <section className="yard-card p-4 space-y-3">
         <h2 className="display text-3xl">Needs action</h2>
         {actions.map((action) => (
-          <Link key={action.id} href={`/fleet/${action.machine_id}`} className="block rounded-xl bg-[#f7f1e4] p-3">
+          <Link
+            key={action.id}
+            href={action.title.includes("worth a look") ? "/checks?flag=worth_a_look" : `/fleet/${action.machine_id}`}
+            className="block rounded-xl bg-[#f7f1e4] p-3"
+          >
             <div className="font-bold">{action.title}</div>
             <div>{action.detail}</div>
           </Link>
